@@ -1,0 +1,25 @@
+# All eight stages are fixed. What runs inside each one is up to you.
+# See what a higher tier needs: stage8 tier 2
+stage8: 1
+project: "stage8"
+tier: 1
+default_branch: "main"
+
+stages:
+  plan:
+    intent: {use: intent}
+  code:
+    committed: {use: committed}
+  build: {}
+  test:
+    lint: {use: syntax}
+    unit: "python3 -m unittest discover tests"
+  release:
+    tag: {use: tag}
+  deploy:
+    waive:
+      push: no deploy target yet
+  operate: {}
+  monitor:
+    waive:
+      ping: nothing to ping yet

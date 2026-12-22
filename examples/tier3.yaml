@@ -1,0 +1,62 @@
+# A tier 3 pipeline for a containerised service on Kubernetes.
+# The commands are illustrations: swap in your own registry, scripts and tools.
+stage8: 1
+project: payments-api
+tier: 3
+default_branch: main
+
+stages:
+  plan:
+    intent: {use: intent}
+    ticket: {use: ticket, pattern: "PAY-[0-9]+"}
+    compliance: ./ci/compliance-check.sh
+
+  code:
+    committed: {use: committed}
+    branch: {use: branch}
+    review: {use: review}
+
+  build:
+    # Writing digest= is how a build with no local files identifies what it made.
+    package:
+      timeout: 3600
+      run: |
+        image="registry.example.com/payments-api"
+        docker buildx build --platform linux/amd64,linux/arm64 \
+          --tag "$image:$S8_SHORT_SHA" --metadata-file .git/stage8-image.json --push .
+        echo "image=$image" >> "$S8_OUTPUT"
+        echo "digest=$(jq -r '."containerimage.digest"' .git/stage8-image.json)" >> "$S8_OUTPUT"
+    sign: cosign sign --yes "$S8_OUT_IMAGE@$S8_OUT_DIGEST"
+
+  test:
+    lint: npm run lint
+    unit: npm test
+    e2e: npx playwright test
+    sast: semgrep scan --error
+    waive:
+      load: {reason: "load rig is being rebuilt", until: 2027-03-31}
+
+  release:
+    tag: {use: tag}
+    version: {use: version}
+    changelog: {use: changelog}
+
+  deploy:
+    canary: ./ci/deploy.sh canary "$S8_OUT_IMAGE@$S8_OUT_DIGEST"
+    push: |
+      ./ci/deploy.sh production "$S8_OUT_IMAGE@$S8_OUT_DIGEST"
+      echo "url=https://payments.example.com" >> "$S8_OUTPUT"
+    # Only runs if deploy, operate or monitor fails.
+    rollback: ./ci/deploy.sh rollback "$S8_PREVIOUS_SHA"
+
+  operate:
+    config: ./ci/check-config.sh
+    scaling: kubectl get hpa payments-api
+    flags: ./ci/check-flags.sh
+    secrets: ./ci/check-secret-age.sh --max-days 90
+
+  monitor:
+    ping: {use: ping, url: "${S8_OUT_URL}/healthz"}
+    alerts: ./ci/check-alerts.sh
+    traces: ./ci/check-traces.sh "$S8_SHA"
+    feedback: ./ci/open-followups.sh
