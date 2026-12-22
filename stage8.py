@@ -29,7 +29,7 @@ from pathlib import Path
 
 import yaml
 
-__version__ = "0.11.1"
+__version__ = "0.12.0"
 RECORD_VERSION = 1
 
 CONFIG = "stage8.yaml"
@@ -450,13 +450,33 @@ def check_chain(entries, sha):
 def append(sha, entries, **fields):
     e = {"v": RECORD_VERSION, "seq": len(entries), "prev": entries[-1]["hash"] if entries else "", "sha": sha,
          "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-         "actor": actor(), "tool": f"stage8/{__version__}", **fields}
+         "actor": actor(), "tool": f"stage8/{__version__}", "ran_on": ran_on(), **fields}
     e["hash"] = digest(e)
     if signing_key():
         e["sig"] = sign(e["hash"])
     entries.append(e)
     text = "\n".join(json.dumps(x, sort_keys=True) for x in entries)
     git("notes", f"--ref={NOTES}", "add", "-f", "-F", "-", sha, stdin=text, env=BOT)
+
+
+def ran_on():
+    """Which machine is doing this: a known automation service, or somebody's own computer."""
+    e = os.environ
+    known = [
+        ("GITHUB_ACTIONS", "GitHub Actions", f"{e.get('GITHUB_SERVER_URL')}/{e.get('GITHUB_REPOSITORY')}"
+                                             f"/actions/runs/{e.get('GITHUB_RUN_ID')}"),
+        ("GITLAB_CI", "GitLab CI", e.get("CI_JOB_URL")),
+        ("BITBUCKET_BUILD_NUMBER", "Bitbucket Pipelines",
+         f"{e.get('BITBUCKET_GIT_HTTP_ORIGIN')}/pipelines/results/{e.get('BITBUCKET_BUILD_NUMBER')}"),
+        ("CIRCLECI", "CircleCI", e.get("CIRCLE_BUILD_URL")),
+        ("JENKINS_URL", "Jenkins", e.get("BUILD_URL")),
+        ("CI", "Automation", ""),
+    ]
+    for flag, name, url in known:
+        if e.get(flag):
+            ok = re.match(r"https?://[^\s/]", url or "") and "None" not in url
+            return {"name": name, **({"url": url} if ok else {})}
+    return {"name": "Own computer"}
 
 
 def signing_key():
@@ -1620,12 +1640,14 @@ h1,h2,h3{letter-spacing:-.015em;line-height:1.2}
 .release{border-bottom:1px solid var(--rule)}.release:last-of-type{border-bottom:0}
 .row{width:calc(100% + 24px);margin:0 -12px;padding:12px;border:0;border-radius:10px;background:none;text-align:left;cursor:pointer;transition:background .12s}
 .row:hover{background:var(--open)}
-.what{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 12px;align-items:center}
+.what{border:0;background:none;padding:0;text-align:left;cursor:pointer;border-radius:8px;width:100%;display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 12px;align-items:center}
 .what b{display:block;font-weight:600;overflow-wrap:anywhere}
 .what .sub{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;color:var(--soft);font-size:13.5px;margin-top:4px}
 /* The track: a line that runs as far as the commit got. */
 .track{position:relative;align-items:center;padding:6px 0 10px}
 .stop{position:relative;height:24px;display:grid;place-items:center;grid-row:1}
+.ref{grid-row:2;font-size:12px;line-height:1.3;color:var(--soft);padding:5px 2px 0;align-self:start;overflow:hidden;text-overflow:ellipsis}
+.ref a{color:inherit;text-decoration-color:var(--off)}.ref a:hover{color:var(--line);text-decoration-color:currentColor}
 .stop::before{content:"";position:absolute;top:10.5px;left:-50%;width:100%;height:3px;background:var(--rule)}
 .stop:first-child::before{display:none}.reached::before{background:var(--line)}
 .stop i{position:relative;z-index:1;width:14px;height:14px;border-radius:50%;background:var(--sheet);border:3px solid var(--off);display:grid;place-items:center}
@@ -1638,8 +1660,9 @@ h1,h2,h3{letter-spacing:-.015em;line-height:1.2}
 .failed i::after{transform:rotate(-45deg)}
 .running i{border-color:var(--line);width:20px;height:20px;border-right-color:transparent;animation:turn 1s linear infinite}
 @keyframes turn{to{transform:rotate(1turn)}}
-.return{grid-row:1;height:16px;margin-top:30px;border:3px solid var(--back);border-top:0;border-radius:0 0 12px 12px;position:relative}
-.return::before{content:"";position:absolute;left:-8px;top:-3px;border:6.5px solid transparent;border-bottom:8px solid var(--back);border-top:0}
+.track.undone{padding-top:26px}
+.return{grid-row:1;align-self:start;height:18px;margin-top:-18px;border:3px solid var(--back);border-bottom:0;border-radius:12px 12px 0 0;position:relative}
+.return::before{content:"";position:absolute;left:-8px;bottom:-5px;border:6.5px solid transparent;border-top:8px solid var(--back);border-bottom:0}
 /* details */
 .fold{display:grid;grid-template-rows:0fr;transition:grid-template-rows .22s ease}
 .fold>div{overflow:hidden;visibility:hidden;transition:visibility .22s}
@@ -1685,7 +1708,7 @@ small{font-size:13px}.wide small{display:block;font-weight:400;color:var(--soft)
 .key>span{display:inline-flex;align-items:center;gap:8px}.key .stop{width:22px}.key .stop::before{display:none}
 @media(max-width:900px){body{display:block}.side{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:12px 16px;border-right:0;border-bottom:1px solid var(--rule)}
 .side nav{display:flex}.jump{display:none}.brand{padding:0}.foot{border:0;padding:0;flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px}.body{padding:20px 16px 40px}}
-@media(max-width:760px){.grid,.details{grid-template-columns:minmax(0,1fr)}.names{display:none}.track{margin-top:10px}.project{padding:18px 16px 8px}.filters select{flex:1 1 130px}}
+@media(max-width:760px){.ref{font-size:10px;padding-inline:1px}.grid,.details{grid-template-columns:minmax(0,1fr)}.names{display:none}.track{margin-top:10px}.project{padding:18px 16px 8px}.filters select{flex:1 1 130px}}
 @media(prefers-reduced-motion:reduce){.running i{animation:none}.fold,.fold>div,.row{transition:none}}
 </style>
 <script>
@@ -1749,7 +1772,7 @@ const when = t => new Date(t).toLocaleString(undefined, {day:"numeric", month:"s
 const took = ms => ms == null ? "" : ms < 1000 ? "" : ms < 60000 ? Math.round(ms / 1000) + "s" : Math.floor(ms / 60000) + "m " + Math.round(ms % 60000 / 1000) + "s";
 
 function track(r, stages) {
-  const t = el("span", "stations track"), said = [];
+  const t = el("div", "stations track"), said = [];
   let last = -1;
   stages.forEach((s, i) => { if (r.stages[s]) last = i; });
   stages.forEach((s, i) => {
@@ -1759,6 +1782,14 @@ function track(r, stages) {
     stop.title = `${s}: ${WORDS[status] || status}`;
     t.append(stop);
     said.push(stop.title);
+    const ref = (r.stages[s] || {}).ref || {};
+    if (ref.text) {
+      const at = el("span", "ref", link(ref.text, ref.url)), on = r.stages[s].ran_on || {};
+      at.style.gridColumn = i + 1;
+      at.title = [`${s}: ${ref.all || ref.text}`, on.name && `ran on ${on.name}`, r.stages[s].at && when(r.stages[s].at)].filter(Boolean).join(", ");
+      if (at.firstChild.setAttribute) at.firstChild.setAttribute("aria-label", `Open ${s}: ${ref.all || ref.text}`);
+      t.append(at);
+    }
   });
   const deploy = stages.indexOf("deploy");
   if (r.back === "rolled_back" && last > deploy) {
@@ -1766,9 +1797,10 @@ function track(r, stages) {
     u.style.gridColumn = `${deploy + 1} / ${last + 2}`;
     u.style.marginInline = `calc(${50 / span}% - 1.5px)`;
     u.title = "The previous version was put back";
+    t.classList.add("undone");
     t.append(u);
   }
-  t.setAttribute("role", "img");
+  t.setAttribute("role", "group");
   t.setAttribute("aria-label", said.join(", ") + (r.back === "rolled_back" ? ", then rolled back" : ""));
   return t;
 }
@@ -1850,8 +1882,12 @@ function details(r, stages) {
     const stage = r.stages[s];
     if (!stage) continue;
     if (!stage.steps.length) list.append(el("li", "", el("span", "stage", s), el("span", "", stage.error || WORDS[stage.status] || "")));
-    const who = [stage.owner && `Owner: ${stage.owner}`, runners.length > 1 && stage.ran_by && `run by ${stage.ran_by}`].filter(Boolean).join(", ");
-    if (who && stage.steps.length) list.append(el("li", "", el("span", "stage", s), el("span", "stage", who), ""));
+    const on = stage.ran_on || {}, ref = stage.ref || {}, bits = [];
+    if (stage.owner) bits.push(`Looked after by ${stage.owner}`);
+    if (runners.length > 1 && stage.ran_by) bits.push(`run by ${stage.ran_by}`);
+    if (on.name) bits.push(el("span", "", "ran on ", link(on.name, on.url)));
+    const who = bits.length;
+    if (who && stage.steps.length) list.append(el("li", "", el("b", "", s), el("span", "stage", ...bits.flatMap((b, i) => i ? [", ", b] : [b])), ref.url ? link(ref.text, ref.url) : ""));
     stage.steps.forEach((x, i) => {
       const bad = x.status === "failed";
       const text = x.status === "waived" ? `${x.name} skipped: ${x.reason}${x.until ? ` (until ${x.until})` : ""}` : `${x.name} ${bad ? "failed" : "passed"}${(x.tools || []).length ? ` (${x.tools.join(", ")})` : ""}`;
@@ -2067,14 +2103,14 @@ function render() {
       }))));
     rows.forEach(r => {
       const key = p.i + r.sha, id = "r" + key;
-      const row = el("button", "row grid", el("span", "what", face(who_is(r.author)), el("span", "", el("b", "", r.change),
-        el("span", "sub", el("span", "pill " + r.tone, r.result), r.ticket ? el("span", "", `Ticket ${r.ticket}`) : "", time(r.at)))), track(r, data.stages));
+      const head = el("button", "what", face(who_is(r.author)), el("span", "", el("b", "", r.change),
+        el("span", "sub", el("span", "pill " + r.tone, r.result), r.ticket ? el("span", "", `Ticket ${r.ticket}`) : "", time(r.at)))), row = el("div", "row grid", head, track(r, data.stages));
       const more = el("div", "fold", el("div", "", details(r, data.stages)));
-      row.id = id; row.type = "button"; more.id = id + "d";
-      row.setAttribute("aria-controls", more.id);
-      const show = on => { more.classList.toggle("on", on); more.inert = !on; row.setAttribute("aria-expanded", on); };
+      head.id = id; head.type = "button"; more.id = id + "d";
+      head.setAttribute("aria-controls", more.id);
+      const show = on => { more.classList.toggle("on", on); more.inert = !on; head.setAttribute("aria-expanded", on); };
       show(open.has(key));
-      row.onclick = () => { open.has(key) ? open.delete(key) : open.add(key); show(open.has(key)); };
+      row.onclick = e => { if (e.target.closest("a")) return; open.has(key) ? open.delete(key) : open.add(key); show(open.has(key)); };
       body.append(el("div", "release", row, more));
     });
     if (p.hidden) body.append(el("p", "note", `${p.hidden} older commits not shown, and not searched.`));
@@ -2199,6 +2235,44 @@ def log_tail(sha, stage, step):
     return "\n".join(re.sub(r"\x1b\[[0-9;]*m", "", text).rstrip().splitlines()[-25:])
 
 
+def plan_ticket(state, sha):
+    try:
+        return str(read_plan(git("show", f"{sha}:{PLAN}", check=False).stdout).get("ticket") or "")
+    except StepError:
+        return ""
+
+
+def where_done(stage, x, sha, commits, facts, ticket):
+    """What to show under a stage, and where to go to see the real thing."""
+    if x["status"] in ("noop", "running") or not x["steps"]:
+        return {}
+    if all(s["status"] == "waived" for s in x["steps"]):
+        return {"text": "Skipped"}
+    link = next((s["link"] for s in x["steps"] if s.get("link")), "")
+    commit = commits + sha if commits else ""
+    if stage == "plan":
+        page = re.sub(r"/commit/$", f"/blob/{sha}/{PLAN}", commits) if "/commit/" in commits else commit
+        return {"text": ticket or "Plan", "url": link or page}
+    if stage == "code":
+        return {"text": sha[:7], "url": link or commit}
+    run = x["ran_on"].get("url", "")
+    if stage == "release":
+        version = facts.get("version") or ""
+        # Automation pushes its tags. A laptop might not have, so don't promise that page exists.
+        tag = re.sub(r"/commit/$", f"/releases/tag/{version}", commits) \
+            if version and run and commits.startswith("https://github.com/") else ""
+        return {"text": version or "Tagged", "url": link or tag or run or commit}
+    tools = list(dict.fromkeys(t for s in x["steps"] for t in s.get("tools", [])))
+    tools = [t for t in tools if t != "stage8"] or tools
+    # When a stage failed, the tool to name is the one that stopped it.
+    stopped = next((t for s in x["steps"] if s["status"] == "failed" for t in s.get("tools", [])), "")
+    if stopped:
+        return {"text": stopped, "url": link or run, "all": stopped}
+    more = f" +{len(tools) - 1}" if len(tools) > 1 else ""
+    return {"text": tools[0] + more if tools else "Own script", "url": link or run,
+            "all": ", ".join(tools)}
+
+
 def release_view(sha, row, run, logs, now, commits):
     entries = read_ledger(sha)
     state, back = replay(entries), ""
@@ -2272,6 +2346,10 @@ def release_view(sha, row, run, logs, now, commits):
     ticket_link = next((x["link"] for x in stages.get("plan", {}).get("steps", [])
                         if x["name"] == "ticket"), "")
     pushed = commits and git("branch", "-r", "--contains", sha, check=False).stdout.strip()
+    for name, x in stages.items():
+        x["ran_on"] = state[name].get("ran_on", {}) if name in state else {}
+        x["at"] = state[name]["at"] if name in state else ""
+        x["ref"] = where_done(name, x, sha, commits if pushed else "", facts, plan_ticket(state, sha))
     return {"sha": sha, "change": git("log", "-1", "--format=%s", sha),
             "ticket_link": ticket_link, "commit_link": commits + sha if pushed else "",
             "author": git("log", "-1", "--format=%an", sha),

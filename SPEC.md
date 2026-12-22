@@ -69,6 +69,7 @@ Line order carries no meaning. Entries are ordered by `seq`.
 | `sha` | Full commit SHA |
 | `at` | UTC time, RFC 3339 |
 | `actor`, `tool` | Who ran it, and with what |
+| `ran_on` | Optional. Where it ran: a `name`, and a `url` for that automation run if there is one |
 | `stage`, `tier` | Which stage, and the project's tier at the time |
 | `status` | `passed`, `waived`, `noop`, `failed`, `rolled_back` or `rollback_failed` |
 | `steps` | List of `name`, `status`, and `ms` with `log_sha256`, or `reason` with optional `until` |

@@ -738,6 +738,37 @@ class Tools(Base):
                          ["https://s.example/9"])
         self.assertNotIn("tok3n", page)
 
+    def test_where_each_stage_was_done(self):
+        self.ready(plan={**TIER3["plan"],
+                         "ticket": {"use": "ticket", "link": "https://j.example/{ticket}"}},
+                   test={**TIER3["test"], "unit": {"run": "true", "tool": "Jest"},
+                         "e2e": {"run": "true", "tool": "Playwright"}},
+                   deploy={**TIER3["deploy"], "canary": "true", "push": {
+                       "run": 'echo "at=https://d.example/7" >> "$S8_OUTPUT"', "link": "{at}",
+                       "tool": "Vercel"}})
+        self.s8("run", "--to", "build")
+        self.env |= {"GITHUB_ACTIONS": "true", "GITHUB_SERVER_URL": "https://github.com",
+                     "GITHUB_REPOSITORY": "acme/shop", "GITHUB_RUN_ID": "42"}
+        self.s8("run")
+        self.git("remote", "add", "origin", "https://github.com/acme/shop.git")
+        self.git("update-ref", "refs/remotes/origin/work", "HEAD")
+        self.s8("dashboard", "-o", str(self.tmp / "b.html"))
+        page = (self.tmp / "b.html").read_text()
+        r = json.loads(page.split('type="application/json">')[1].split("</script>")[0]
+                       )["projects"][0]["releases"][0]
+        got = {k: (v["ref"].get("text"), v["ref"].get("url")) for k, v in r["stages"].items()}
+        run = "https://github.com/acme/shop/actions/runs/42"
+        self.assertEqual(got["plan"], ("ABC-1", "https://j.example/ABC-1"))
+        self.assertEqual(got["code"], (r["sha"][:7], "https://github.com/acme/shop/commit/" + r["sha"]))
+        self.assertEqual(got["test"], ("Jest +1", run))
+        self.assertEqual(got["release"], ("v0.1.0", "https://github.com/acme/shop/releases/tag/v0.1.0"))
+        self.assertEqual(got["deploy"], ("Vercel", "https://d.example/7"))
+        failed = {"status": "failed", "ran_on": {}, "steps": [
+            {"status": "passed", "tools": ["ESLint"]}, {"status": "failed", "tools": ["Jest"]}]}
+        self.assertEqual(stage8.where_done("test", failed, "a" * 40, "", {}, "")["text"], "Jest")
+        self.assertEqual(r["stages"]["build"]["ran_on"], {"name": "Own computer"})
+        self.assertEqual(r["stages"]["test"]["ran_on"], {"name": "GitHub Actions", "url": run})
+
     def test_assign_keeps_the_rest_of_the_file(self):
         self.write("a.py", "")
         self.s8("init")

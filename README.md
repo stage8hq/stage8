@@ -207,7 +207,9 @@ deploy:
 
 `{sha}`, `{short_sha}`, `{ticket}`, `{version}` and anything a step wrote to `$S8_OUTPUT` can go in the
 braces. If a tool reports its own address, write that out and use it alone: `link: "{report}"`.
-Commits link to GitHub, GitLab or Bitbucket by themselves once pushed. stage8 stores the link and the
+Under each stage of a run, the dashboard shows what did it and links there: the ticket, the commit, the
+test tool, the version, the deployment. Where a step has no `link`, it links to the automation run that
+did it. Commits link to GitHub, GitLab or Bitbucket by themselves once pushed. stage8 stores the link and the
 result, not a copy of what is behind it, so people still need their own access to that tool.
 
 An owner is a label for people to read. It doesn't control who can run a stage.
@@ -253,6 +255,8 @@ compatible tool. It is a draft, and will change with what early users find.
     python3 -m unittest discover tests
 
 ## Changes
+
+**0.12.0** shows where each stage of a run was done, and records which machine ran it.
 
 **0.11.1** renames the Releases tab to Runs, since it also lists commits that never shipped.
 

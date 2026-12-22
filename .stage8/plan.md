@@ -1,10 +1,10 @@
 ---
-intent: Online status, project briefs, team roles and the Runs tab
-anchor: f11b004a68aa129ef95b86bb569ba77848a795da
+intent: Show where each stage of a run was done
+anchor: 759a71dfc9747b49c446648d6e78d80efbf333b3
 created: '2026-12-22'
 ---
 
-# Online status, project briefs, team roles and the Runs tab
+# Show where each stage of a run was done
 
 ## Done when
 
