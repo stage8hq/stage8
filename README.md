@@ -7,6 +7,8 @@ commit, and puts the old version back if a release goes wrong.
 
     plan → code → build → test → release → deploy → operate → monitor
 
+![How stage8 works for a team](https://raw.githubusercontent.com/stage8hq/stage8/main/docs/how-stage8-works.gif)
+
 ![The stage8 dashboard, showing how far each commit got](https://raw.githubusercontent.com/stage8hq/stage8/main/docs/dashboard.png)
 
 - **Start in minutes.** `stage8 init` sets up a new project that runs straight away.
