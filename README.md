@@ -246,6 +246,9 @@ compatible tool. It is a draft, and will change with what early users find.
 
 ## Changes
 
+**0.10.0** redesigns the dashboard: a sidebar, light and dark modes, and who looks after each stage
+above its column.
+
 **0.9.4** is the first version on PyPI.
 
 **0.9.3** uses neutral names in the examples.

@@ -28,7 +28,7 @@ from pathlib import Path
 
 import yaml
 
-__version__ = "0.9.4"
+__version__ = "0.10.0"
 RECORD_VERSION = 1
 
 CONFIG = "stage8.yaml"
@@ -1538,111 +1538,142 @@ DASHBOARD = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>stage8 dashboard</title>
 <style>
-:root{--page:#e9eef4;--sheet:#fff;--ink:#14233b;--soft:#52627a;--rule:#d3dce7;--line:#1b5fb8;
---off:#a9b6c7;--bad:#bd2418;--back:#9a5b00;--open:#f3f6fa;color-scheme:light}
-@media(prefers-color-scheme:dark){:root{--page:#0f1a2b;--sheet:#17253a;--ink:#e6edf6;--soft:#9fb0c6;
---rule:#2b3d57;--line:#74aef5;--off:#566a86;--bad:#ff8a7c;--back:#f0b04f;--open:#1d2d45;color-scheme:dark}}
+:root{--page:#f4f6f9;--side:#fbfcfd;--sheet:#fff;--ink:#121a2c;--soft:#5a667c;--rule:#e3e8ef;--line:#2460d8;--tint:#e9f0fd;
+--off:#b4bfce;--bad:#c22a1c;--badtint:#fdecea;--back:#8f5500;--backtint:#fdf1dc;--ok:#0b7547;--oktint:#e2f5ec;--open:#f7f9fc;
+--shade:0 1px 2px rgba(18,26,44,.05);color-scheme:light}
+:root[data-theme=dark]{--page:#0e1422;--side:#121a2a;--sheet:#172033;--ink:#e8edf6;--soft:#9caac0;--rule:#28344b;--line:#79a7ff;--tint:#1d2d50;
+--off:#53627c;--bad:#ff9084;--badtint:#43221f;--back:#f2b95f;--backtint:#3d2d12;--ok:#62d29d;--oktint:#163527;--open:#1b263b;--shade:none;color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;background:var(--page);color:var(--ink);font:15px/1.45 "Avenir Next","Segoe UI Variable Text","Segoe UI",Roboto,"Helvetica Neue",sans-serif}
-.top,.project{max-width:1180px;margin-inline:auto}
-.top{display:flex;flex-wrap:wrap;gap:4px 24px;align-items:baseline;padding:28px 24px 16px}
-.top h1{font-size:22px;margin:0;font-weight:700}
-.top p{margin:0;color:var(--soft)}
-.top .sync{margin-left:auto}
-.project{background:var(--sheet);margin-bottom:24px;padding:24px 24px 8px}
-.head{display:flex;flex-wrap:wrap;gap:4px 24px;align-items:baseline;margin-bottom:20px}
-.head h2{font-size:28px;line-height:1.15;margin:0;font-weight:700;letter-spacing:-.01em;overflow-wrap:anywhere}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 "Segoe UI Variable Text","Segoe UI",-apple-system,Inter,Roboto,"Helvetica Neue",sans-serif;display:grid;grid-template-columns:256px minmax(0,1fr);min-height:100vh}
+a{color:var(--line);text-underline-offset:3px;text-decoration-thickness:1px}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--line);outline-offset:2px}
+h1,h2,h3{letter-spacing:-.015em;line-height:1.2}
+/* sidebar */
+.side{background:var(--side);border-right:1px solid var(--rule);position:sticky;top:0;height:100vh;display:flex;flex-direction:column;padding:20px 12px 14px;gap:20px}
+.brand{display:flex;align-items:center;gap:10px;font-size:19px;font-weight:700;letter-spacing:-.02em;padding:0 10px;margin:0}
+.brand svg{width:26px;height:26px}
+.side nav{display:grid;gap:2px}
+.side nav a{padding:8px 10px;border-radius:8px;text-decoration:none;color:var(--soft);font-weight:500}
+.side nav a:hover,.jump button:hover{background:var(--page)}
+.side nav a[aria-current]{background:var(--tint);color:var(--line);font-weight:600}
+.jump{overflow-y:auto;flex:1;min-height:0;margin:0 -4px;padding:0 4px}
+.jump p{margin:14px 10px 4px;color:var(--soft);font-size:13px}.jump p:first-child{margin-top:0}
+.jump button{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;text-align:left;padding:6px 10px;border-radius:8px;cursor:pointer}
+.jump button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--off)}
+.dot.live{background:var(--ok)}.dot.good{background:var(--line)}.dot.bad{background:var(--bad)}.dot.back{background:var(--back)}
+.foot{border-top:1px solid var(--rule);padding:12px 10px 0;font-size:13px;color:var(--soft);display:grid;gap:8px}
+.foot p{margin:0;overflow-wrap:anywhere}.foot b{color:var(--ink);font-weight:600}
+.foot button{justify-self:start;border:1px solid var(--rule);background:var(--sheet);border-radius:8px;padding:5px 12px;cursor:pointer;color:var(--ink)}
+/* page */
+.body{padding:28px 32px 48px;max-width:1280px;width:100%;margin:0 auto}
+.top h1{font-size:28px;margin:0}.top p{margin:4px 0 20px;color:var(--soft)}
+.filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:22px}
+.filters[hidden],.key[hidden]{display:none}
+.filters input,.filters select,.filters #clear{height:40px;border:1px solid var(--rule);background:var(--sheet);border-radius:10px;padding:0 12px;box-shadow:var(--shade)}
+.filters input{flex:1 1 220px;min-width:0}.filters select{max-width:200px}
+.filters #clear{color:var(--line);font-weight:600;cursor:pointer}
+.tabs{display:flex;background:var(--rule);border-radius:10px;padding:3px;max-width:100%;overflow-x:auto}
+.tabs button{border:0;background:none;border-radius:8px;height:34px;padding:0 12px;color:var(--soft);cursor:pointer;white-space:nowrap}
+.tabs button[aria-pressed=true]{background:var(--sheet);color:var(--ink);font-weight:600;box-shadow:var(--shade)}
+.tabs small{font-size:13px;margin-left:5px;opacity:.8}
+.hide{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.group{font-size:18px;margin:30px 2px 12px;display:flex;gap:10px;align-items:baseline}
+.group span{font-size:14px;font-weight:400;color:var(--soft);letter-spacing:0}
+.project,.empty{background:var(--sheet);border:1px solid var(--rule);border-radius:14px;box-shadow:var(--shade);margin-bottom:20px;scroll-margin-top:16px}
+.project{padding:22px 24px 10px}.empty{padding:28px 24px;margin:0;color:var(--soft)}
+.head{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-bottom:16px}
+.head h2{font-size:22px;margin:0;overflow-wrap:anywhere}
 .head p{margin:0;color:var(--soft);overflow-wrap:anywhere}
-.live{flex-basis:100%;font-size:17px}
-.head .live{color:var(--ink)}
-.grid{display:grid;grid-template-columns:minmax(0,38fr) minmax(0,62fr);column-gap:16px;align-items:center}
+.head p.live{flex-basis:100%;color:var(--ink);display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.head .meta{flex-basis:100%;font-size:13.5px}
+.head .warn{color:var(--back)}.head .role{flex-basis:100%;color:var(--ink)}
+.pill{display:inline-block;border-radius:99px;padding:2px 10px;font-size:13px;font-weight:600;background:var(--page);color:var(--soft);white-space:nowrap}
+.pill.live{background:var(--oktint);color:var(--ok)}.pill.good,.pill.busy{background:var(--tint);color:var(--line)}
+.pill.bad{background:var(--badtint);color:var(--bad)}.pill.back{background:var(--backtint);color:var(--back)}
+.who{flex:none;display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;font-weight:600;font-size:13px;line-height:1;background:hsl(var(--h) 55% 90%);color:hsl(var(--h) 60% 28%)}
+[data-theme=dark] .who{background:hsl(var(--h) 32% 28%);color:hsl(var(--h) 70% 86%)}
+.who.s{width:24px;height:24px;font-size:10.5px}.who.none{background:none;border:1.5px dashed var(--off);color:var(--soft)}
+.grid{display:grid;grid-template-columns:minmax(0,40fr) minmax(0,60fr);column-gap:16px;align-items:center}
 .stations{display:grid;grid-template-columns:repeat(8,1fr);text-align:center}
-.names{color:var(--soft);font-size:13px;padding-bottom:8px;border-bottom:1px solid var(--rule)}
-.release{border-bottom:1px solid var(--rule)}
-.release:last-of-type{border-bottom:0}
-.row{width:100%;border:0;background:none;color:inherit;font:inherit;text-align:left;padding:12px 0;cursor:pointer}
+.names{color:var(--soft);font-size:13px;padding-bottom:10px;border-bottom:1px solid var(--rule);align-items:end}
+.names .stations>span{display:grid;justify-items:center;gap:6px}
+.release{border-bottom:1px solid var(--rule)}.release:last-of-type{border-bottom:0}
+.row{width:calc(100% + 24px);margin:0 -12px;padding:12px;border:0;border-radius:10px;background:none;text-align:left;cursor:pointer;transition:background .12s}
 .row:hover{background:var(--open)}
-.row:focus-visible{outline:3px solid var(--line);outline-offset:2px}
+.what{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 12px;align-items:center}
 .what b{display:block;font-weight:600;overflow-wrap:anywhere}
-.what span{color:var(--soft);font-size:14px}
-.what .result{font-weight:600;color:var(--ink);margin-right:10px}
-.bad .what .result{color:var(--bad)}.back .what .result{color:var(--back)}
-.live-row .what .result,.busy .what .result{color:var(--line)}
+.what .sub{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;color:var(--soft);font-size:13.5px;margin-top:4px}
 /* The track: a line that runs as far as the commit got. */
-.track{position:relative;align-items:center;padding:6px 0 12px}
-.stop{position:relative;height:22px;display:grid;place-items:center;grid-row:1}
-.stop::before{content:"";position:absolute;top:10px;left:-50%;width:100%;height:3px;background:var(--rule)}
-.stop:first-child::before{display:none}
-.reached::before{background:var(--line)}
-.stop i{position:relative;z-index:1;width:14px;height:14px;border-radius:50%;background:var(--sheet);border:3px solid var(--off)}
-.passed i{background:var(--line);border-color:var(--line);width:16px;height:16px}
-.noop i,.waived i{border-color:var(--line)}
-.waived i{border-style:dotted;width:18px;height:18px}
+.track{position:relative;align-items:center;padding:6px 0 10px}
+.stop{position:relative;height:24px;display:grid;place-items:center;grid-row:1}
+.stop::before{content:"";position:absolute;top:10.5px;left:-50%;width:100%;height:3px;background:var(--rule)}
+.stop:first-child::before{display:none}.reached::before{background:var(--line)}
+.stop i{position:relative;z-index:1;width:14px;height:14px;border-radius:50%;background:var(--sheet);border:3px solid var(--off);display:grid;place-items:center}
+.passed i{background:var(--line);border:0;width:20px;height:20px}
+.passed i::after{content:"";width:5px;height:9px;border:solid var(--sheet);border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.noop i,.waived i{border-color:var(--line)}.waived i{border-style:dotted;width:18px;height:18px}
 .missed i{width:8px;height:8px;border-width:2px}
-.failed i{width:22px;height:22px;border:0;background:var(--bad);display:grid;place-items:center}
-.failed i::before,.failed i::after{content:"";position:absolute;width:12px;height:3px;background:var(--sheet);transform:rotate(45deg)}
+.failed i{width:22px;height:22px;border:0;background:var(--bad)}
+.failed i::before,.failed i::after{content:"";position:absolute;width:11px;height:2.5px;border-radius:2px;background:var(--sheet);transform:rotate(45deg)}
 .failed i::after{transform:rotate(-45deg)}
 .running i{border-color:var(--line);width:20px;height:20px;border-right-color:transparent;animation:turn 1s linear infinite}
 @keyframes turn{to{transform:rotate(1turn)}}
-@media(prefers-reduced-motion:reduce){.running i{animation:none}}
-.return{grid-row:1;height:16px;margin-top:26px;border:3px solid var(--back);border-top:0;border-radius:0 0 12px 12px;position:relative}
+.return{grid-row:1;height:16px;margin-top:30px;border:3px solid var(--back);border-top:0;border-radius:0 0 12px 12px;position:relative}
 .return::before{content:"";position:absolute;left:-8px;top:-3px;border:6.5px solid transparent;border-bottom:8px solid var(--back);border-top:0}
-.details{background:var(--open);padding:16px;margin-bottom:12px;display:grid;grid-template-columns:minmax(0,38fr) minmax(0,62fr);gap:20px 16px}
-.details[hidden]{display:none}
-dl{margin:0}dt{color:var(--soft);font-size:13px}dd{margin:0 0 10px;overflow-wrap:anywhere}
+/* details */
+.fold{display:grid;grid-template-rows:0fr;transition:grid-template-rows .22s ease}
+.fold>div{overflow:hidden;visibility:hidden;transition:visibility .22s}
+.fold.on{grid-template-rows:1fr}.fold.on>div{visibility:visible}
+.details{background:var(--open);border-radius:10px;padding:18px;margin:2px 0 14px;display:grid;grid-template-columns:minmax(0,40fr) minmax(0,60fr);gap:20px 16px}
+dl{margin:0}dt{color:var(--soft);font-size:13px}dd{margin:0 0 12px;overflow-wrap:anywhere}
 .steps{margin:0;padding:0;list-style:none}
 .steps li{display:grid;grid-template-columns:76px 1fr auto;gap:0 12px;padding:4px 0}
-.steps .stage{color:var(--soft)}
-.steps .no{color:var(--bad);font-weight:600}
-pre{grid-column:1/-1;margin:6px 0;padding:12px;background:var(--sheet);border-left:3px solid var(--bad);overflow:auto;max-height:280px;font:13px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
-.key{display:flex;flex-wrap:wrap;gap:4px 24px;max-width:1180px;margin:0 auto;padding:0 24px 40px;color:var(--soft);font-size:14px}
-.key span{display:inline-flex;align-items:center;gap:8px}
-.key .stop::before{display:none}.key .stop{width:22px}
-.filters{max-width:1180px;margin:0 auto 16px;padding:0 24px;display:flex;flex-wrap:wrap;gap:12px 16px;align-items:end}
-.filters label{color:var(--soft);font-size:13px;display:grid;gap:4px}
-.filters label:first-child{flex:1 1 260px}
-.filters input,.filters select,.filters button{font:inherit;font-size:15px;color:var(--ink);background:var(--sheet);border:1px solid var(--off);border-radius:4px;height:40px;padding:0 10px;width:100%;max-width:100%}
-.filters button{width:auto;color:var(--line);font-weight:600;cursor:pointer}
-.filters :focus-visible{outline:3px solid var(--line);outline-offset:1px}
-.group{max-width:1180px;margin:28px auto 12px;padding:0 24px;font-size:20px;font-weight:700;display:flex;gap:14px;align-items:baseline}
-.group span{font-size:14px;font-weight:400;color:var(--soft)}
-.head .warn{color:var(--back)}
-.head .role{flex-basis:100%;color:var(--ink)}
-nav{display:flex;gap:20px}
-nav a{color:var(--soft);text-decoration:none;padding:2px 0}
-nav a[aria-current]{color:var(--ink);font-weight:600;border-bottom:3px solid var(--line)}
-.filters[hidden],.key[hidden]{display:none}
+.steps .stage{color:var(--soft)}.steps .no{color:var(--bad);font-weight:600}
+pre{grid-column:1/-1;margin:8px 0;padding:14px;border-radius:8px;background:var(--badtint);overflow:auto;max-height:280px;font:13px/1.55 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.setup{margin:0 0 18px}
+.setup summary{cursor:pointer;color:var(--line);font-weight:600;width:max-content;max-width:100%;border-radius:6px}
+.setup .scroll,.wide{overflow-x:auto}
+.setup .scroll{background:var(--open);border-radius:10px;padding:8px 18px;margin-top:10px}
+table{border-collapse:collapse;width:100%;min-width:600px}
+th,td{text-align:left;vertical-align:top;padding:10px 16px 10px 0;border-bottom:1px solid var(--rule);font-weight:400}
+tr:last-child>*{border-bottom:0}thead tr:last-child>*{border-bottom:1px solid var(--rule)}
+thead th{color:var(--soft);font-size:13px}tbody th{font-weight:600}
+td div+div{margin-top:6px}.nobody{color:var(--back)}
+.cmd{display:block;color:var(--soft);font:13px/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+small{font-size:13px}.wide small{display:block;font-weight:400;color:var(--soft)}
 .person{margin:0;padding:0;list-style:none}
-.person li{display:flex;flex-wrap:wrap;gap:2px 16px;padding:12px 0;border-bottom:1px solid var(--rule)}
+.person li{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--rule)}
 .person li:last-child{border-bottom:0}
-.person .main{flex:1 1 300px;overflow-wrap:anywhere}.person .aside{color:var(--soft)}
-.project h3{font-size:18px;margin:28px 0 8px}
-.wide{overflow-x:auto}.wide table{border-collapse:collapse;width:100%;min-width:640px}
-.wide th,.wide td{text-align:left;vertical-align:top;padding:10px 16px 10px 0;border-bottom:1px solid var(--rule);font-weight:400}
-.wide thead th{color:var(--soft);font-size:13px}.wide tbody th{font-weight:600}
-.wide small{display:block;font-weight:400;color:var(--soft);font-size:13px}
-.empty{max-width:1180px;margin:0 auto;padding:24px;background:var(--sheet)}
-.setup{margin:0 0 20px}
-.setup summary{cursor:pointer;color:var(--line);font-weight:600;padding:4px 0;width:max-content;max-width:100%}
-.setup summary:focus-visible{outline:3px solid var(--line);outline-offset:2px}
-.setup .scroll{overflow-x:auto;background:var(--open);padding:8px 16px;margin-top:8px}
-.setup table{border-collapse:collapse;width:100%;min-width:560px}
-.setup th,.setup td{text-align:left;vertical-align:top;padding:8px 16px 8px 0;border-bottom:1px solid var(--rule);font-weight:400}
-.setup tr:last-child>*{border-bottom:0}
-.setup thead th{color:var(--soft);font-size:13px}.setup tbody th{font-weight:600}
-.setup .cmd{display:block;color:var(--soft);font:13px/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
-.setup td div+div{margin-top:6px}.nobody{color:var(--back)}
-a{color:var(--line);text-underline-offset:2px}a:focus-visible{outline:3px solid var(--line);outline-offset:2px}
-.note{color:var(--soft);padding:12px 0}
-@media(max-width:760px){.top,.project,.filters,.group{padding-inline:16px}.filters label{flex:1 1 140px}.grid,.details{grid-template-columns:minmax(0,1fr)}
-.names{display:none}.track{margin-top:10px}.top .sync{margin-left:0}.project{margin-bottom:16px}}
+.person .main{flex:1 1 260px;overflow-wrap:anywhere}.person .aside{color:var(--soft)}
+.project h3{font-size:17px;margin:28px 0 8px}
+.note{color:var(--soft);padding:4px 0 12px;margin:8px 0}
+.key{display:flex;flex-wrap:wrap;gap:6px 22px;color:var(--soft);font-size:13.5px;padding:0 2px}
+.key>span{display:inline-flex;align-items:center;gap:8px}.key .stop{width:22px}.key .stop::before{display:none}
+@media(max-width:900px){body{display:block}.side{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:12px 16px;border-right:0;border-bottom:1px solid var(--rule)}
+.side nav{display:flex}.jump{display:none}.brand{padding:0}.foot{border:0;padding:0;flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px}.body{padding:20px 16px 40px}}
+@media(max-width:760px){.grid,.details{grid-template-columns:minmax(0,1fr)}.names{display:none}.track{margin-top:10px}.project{padding:18px 16px 8px}.filters select{flex:1 1 130px}}
+@media(prefers-reduced-motion:reduce){.running i{animation:none}.fold,.fold>div,.row{transition:none}}
 </style>
-<header class="top"><h1>stage8</h1><nav aria-label="Pages"><a href="#/" id="nav-projects">Projects</a><a href="#/people" id="nav-people">People</a></nav><p id="sum" role="status"></p><p class="sync" id="sync"></p></header>
+<script>
+// Before anything is drawn, so the page never flashes the wrong colours.
+try { document.documentElement.dataset.theme = localStorage.getItem("stage8-theme") || ""; } catch {}
+if (!document.documentElement.dataset.theme) document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+</script>
+<aside class="side">
+<p class="brand"><svg viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7" fill="var(--line)"/><path d="M5 10h16M21 10v4a3 3 0 0 1-3 3h-4" fill="none" stroke="var(--sheet)" stroke-width="2"/><g fill="var(--sheet)"><circle cx="6" cy="10" r="2.6"/><circle cx="13" cy="10" r="2.6"/><circle cx="20" cy="10" r="2.6"/><path d="M15 13.6v6.8L10.6 17z"/></g></svg>stage8</p>
+<nav aria-label="Pages"><a href="#/" id="nav-projects">Projects</a><a href="#/people" id="nav-people">People</a></nav>
+<div class="jump" id="jump" role="navigation" aria-label="Go to a project"></div>
+<div class="foot"><p id="folder"></p><p id="sync"></p><button type="button" id="theme"></button></div>
+</aside>
+<div class="body">
+<header class="top"><h1 id="title">Projects</h1><p id="sum" role="status"></p></header>
 <form class="filters" id="filters" role="search">
-<label>Search<input id="q" type="search" placeholder="Project, commit, ticket or tool" autocomplete="off"></label>
-<label id="gbox">Group<select id="g"></select></label>
-<label>Person<select id="who"></select></label>
-<label>Status<select id="st"><option value="">Any status</option><option value="live">Something live</option><option value="none">Nothing live</option><option value="bad">Newest commit failed</option><option value="idle">Newest commit not run</option></select></label>
+<label class="hide" for="q">Search</label><input id="q" type="search" placeholder="Search projects, commits, tickets or tools" autocomplete="off">
+<div class="tabs" id="tabs" role="group" aria-label="Status"></div>
+<label class="hide" for="g">Group</label><select id="g"></select>
+<label class="hide" for="who">Person</label><select id="who"></select>
 <button type="reset" id="clear" hidden>Clear filters</button>
 </form>
 <main id="main"></main>
@@ -1652,6 +1683,7 @@ a{color:var(--line);text-underline-offset:2px}a:focus-visible{outline:3px solid 
 <span class="waived"><span class="stop"><i></i></span>Skipped with a reason</span>
 <span class="failed"><span class="stop"><i></i></span>Failed</span>
 <span class="missed"><span class="stop"><i></i></span>Not reached</span>
+</div>
 </div>
 <script id="data" type="application/json">@DATA@</script>
 <script>
@@ -1668,6 +1700,18 @@ function link(text, url) {
   const a = el("a", "", text);
   a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
   return a;
+}
+const ago = t => {
+  const m = Math.round((Date.now() - new Date(t)) / 60000);
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : when(t);
+};
+function time(t) { const n = el("time", "", ago(t)); n.dateTime = t; n.title = when(t); return n; }
+// The same person always gets the same colour.
+function face(name, size) {
+  const n = el("span", "who" + (size ? " " + size : "") + (name ? "" : " none"), name ? name.split(/[\s._-]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("") : "?");
+  n.style.setProperty("--h", [...(name || "")].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7));
+  n.setAttribute("aria-hidden", "true");
+  return n;
 }
 const when = t => new Date(t).toLocaleString(undefined, {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"});
 const took = ms => ms == null ? "" : ms < 1000 ? "" : ms < 60000 ? Math.round(ms / 1000) + "s" : Math.floor(ms / 60000) + "m " + Math.round(ms % 60000 / 1000) + "s";
@@ -1796,22 +1840,22 @@ function peoplePage(main, people) {
   const list = el("ul", "person");
   for (const [n, ps] of people) {
     const groups = new Set(ps.map(p => p.group).filter(Boolean)).size;
-    list.append(el("li", "", el("span", "main", person(n), n === latest.you ? ", you" : ""),
+    list.append(el("li", "", face(n), el("span", "main", person(n), n === latest.you ? ", you" : ""),
       el("span", "aside", plural(ps.length, "project") + (groups ? ` in ${plural(groups, "group")}` : ""))));
   }
-  main.append(el("section", "project", el("div", "head", el("h2", "", "People"), el("p", "", "Everyone who owns, changed, reviewed, ran or can access a project here")), list));
+  main.append(el("section", "project", el("p", "note", "Everyone who owns, changed, reviewed, ran or can access a project here."), list));
 }
 function profile(main, n, ps) {
   if (!ps) { main.append(el("p", "empty", `Nobody called ${n} appears in these projects.`)); return; }
   const groups = [...new Set(ps.map(p => p.group).filter(Boolean))], sum = k => ps.reduce((t, p) => t + p.roles.get(n)[k], 0);
   const stages = ps.reduce((t, p) => t + p.roles.get(n).owns.length, 0);
   const ids = Object.keys(known).filter(k => known[k] === n && k !== n.toLowerCase());
-  const head = el("div", "head", el("h2", "", n), n === latest.you ? el("p", "", "This is you") : "", ids.length ? el("p", "", "Also " + ids.join(", ")) : "",
+  const head = el("div", "head", face(n), el("h2", "", n), n === latest.you ? el("span", "pill good", "You") : "", ids.length ? el("p", "", "Also " + ids.join(", ")) : "",
     el("p", "live", `Part of ${plural(ps.length, "project")}${groups.length ? ` in ${plural(groups.length, "group")}` : ""}. Looks after ${plural(stages, "stage")}, wrote ${plural(sum("wrote"), "commit")}, reviewed ${sum("reviewed")} and ran ${sum("ran")}.`));
   const rows = el("tbody");
   for (const p of ps) {
     const x = p.roles.get(n), a = p.access || {};
-    const go = el("a", "", p.name); go.href = "#/"; go.onclick = () => { $("filters").reset(); $("q").value = p.name; };
+    const go = el("a", "", p.name); go.href = "#/"; go.onclick = () => { $("filters").reset(); st = ""; $("q").value = p.name; };
     const git = el("td");
     if (x.github) git.append(link(x.github[0].toUpperCase() + x.github.slice(1), p.repo && `https://github.com/${p.repo}/settings/access`), el("small", "", GITHUB[x.github] || "A custom role"));
     else git.append(!p.repo ? "Not on GitHub" : a.roles ? "None found" : a.problem ? "Not known" : latest.updates ? "Checking" : "Not in snapshots", el("small", "", a.problem || ""));
@@ -1828,8 +1872,8 @@ function profile(main, n, ps) {
   did.sort((a, b) => new Date(b.r.at) - new Date(a.r.at));
   const list = el("ul", "person");
   for (const {p, r, what} of did.slice(0, 20)) {
-    const go = el("a", "", r.change); go.href = "#/"; go.onclick = () => { $("filters").reset(); $("q").value = r.sha; open.add(p.i + r.sha); };
-    list.append(el("li", "", el("span", "main", go), el("span", "aside", `${p.name}: ${what.join(" and ")}. ${r.result}, ${when(r.at)}`)));
+    const go = el("a", "", r.change); go.href = "#/"; go.onclick = () => { $("filters").reset(); st = ""; $("q").value = r.sha; open.add(p.i + r.sha); };
+    list.append(el("li", "", el("span", "main", go), el("span", "aside", `${p.name}: ${what.join(" and ")}. ${r.result}, ${ago(r.at)}`)));
   }
   main.append(el("section", "project", head,
     el("h3", "", "Responsibilities and access"),
@@ -1862,7 +1906,8 @@ function draw(data) {
     for (const who of p.roles.keys()) people.set(who, (people.get(who) || 0) + 1);
   }
   const named = [...groups].filter(([g]) => g).sort((a, b) => a[0].localeCompare(b[0]));
-  $("gbox").hidden = !named.length;
+  $("g").hidden = !named.length;
+  $("folder").replaceChildren(...(data.folder ? ["Showing ", el("b", "", data.folder)] : []));
   options($("g"), "Every group", [...named.map(([g, n]) => ["g:" + g, `${g} (${n})`]), ...(groups.has("") && named.length ? [["none", `No group (${groups.get("")})`]] : [])]);
   options($("who"), "Anyone", [...people].sort((a, b) => (b[0] === data.you) - (a[0] === data.you) || a[0].localeCompare(b[0]))
     .map(([w, n]) => ["p:" + w, `${w}${w === data.you ? ", you" : ""} (${n})`]));
@@ -1871,11 +1916,14 @@ function draw(data) {
 
 function render() {
   const data = latest, main = $("main"), focus = document.activeElement && document.activeElement.id;
-  const q = $("q").value.trim().toLowerCase(), g = $("g").value, who = $("who").value.slice(2), st = $("st").value;
+  const q = $("q").value.trim().toLowerCase(), g = $("g").value, who = $("who").value.slice(2);
+  const state = p => { const n = p.releases[0]; return {live: p.releases.some(r => r.sha === p.live), bad: !!p.error || !!n && ["bad", "back"].includes(n.tone), idle: !!n && n.tone === "idle"}; };
   const at = page(), one = at.startsWith("person/");
   $("filters").hidden = $("key").hidden = one || at === "people";
   for (const [id, on] of [["nav-projects", !$("filters").hidden], ["nav-people", $("filters").hidden]])
     on ? $(id).setAttribute("aria-current", "page") : $(id).removeAttribute("aria-current");
+  $("title").textContent = one ? "Profile" : at === "people" ? "People" : "Projects";
+  jump(data, state);
   if ($("filters").hidden) {
     const people = new Map();
     for (const p of data.projects) for (const n of p.roles.keys()) people.set(n, [...(people.get(n) || []), p]);
@@ -1885,17 +1933,18 @@ function render() {
     $("sum").textContent = plural(people.size, "person").replace("persons", "people");
     return;
   }
-  const has = (...t) => t.join("\n").toLowerCase().includes(q), shown = [];
+  const has = (...t) => t.join("\n").toLowerCase().includes(q), shown = [], counts = {"": 0, live: 0, bad: 0, idle: 0};
   for (const p of data.projects) {
-    const newest = p.releases[0], live = p.releases.find(r => r.sha === p.live);
-    const failed = !!p.error || !!newest && ["bad", "back"].includes(newest.tone);
+    const live = p.releases.find(r => r.sha === p.live);
+    const now = state(p), failed = now.bad;
     if (g && g !== (p.group ? "g:" + p.group : "none")) continue;
     if (who && !p.roles.has(who)) continue;
-    if (st && !{live: !!live, none: !live, bad: failed, idle: !!newest && newest.tone === "idle"}[st]) continue;
     let rows = p.releases;
     if (q && !has(p.name, p.group, ...Object.values(p.tooling).flatMap(x => x.steps.flatMap(t => t.tools))))
       rows = rows.filter(r => has(r.change, r.ticket, r.intent, r.version, r.sha));
     if (q && !rows.length && !has(p.name, p.group)) continue;
+    for (const k in counts) if (k === "" || now[k]) counts[k]++;
+    if (st && !now[st]) continue;
     shown.push({p, rows, live, failed});
   }
   shown.sort((a, b) => !a.p.group - !b.p.group || a.p.group.localeCompare(b.p.group) || a.p.i - b.p.i);
@@ -1907,34 +1956,40 @@ function render() {
       main.append(el("h2", "group", p.group || "No group", el("span", "", plural(n, "project"))));
     }
     last = p.group;
-    const head = el("div", "head", el("h2", "", p.name), p.tier ? el("p", "", `Tier ${p.tier}`) : "", el("p", "", p.path));
-    if (!p.error) head.append(el("p", "live", live
-      ? `Live: ${live.version ? live.version + ", " : ""}${live.change}, since ${when(live.deployed_at)}`
-      : "Nothing is live yet"));
+    const head = el("div", "head", el("h2", "", p.name), p.tier ? el("span", "pill", `Tier ${p.tier}`) : "");
+    if (!p.error) head.append(live
+      ? el("p", "live", el("span", "pill live", "Live"), el("b", "", [live.version, live.change].filter(Boolean).join(", ")), time(live.deployed_at))
+      : el("p", "", "Nothing is live yet"));
     if (data.updates && !p.error) {
       const y = p.sync || {};
-      head.append(el("p", y.problem || y.unsent ? "warn" : "", !p.remote ? "Records are only on this computer"
-        : y.problem ? `Can't reach the team's records: ${y.problem}.${y.at ? ` Last checked ${when(y.at)}` : ""}`
+      head.append(el("p", "meta" + (y.problem || y.unsent ? " warn" : ""), p.where ? p.where + ". " : "", !p.remote ? "Records are only on this computer"
+        : y.problem ? `Can't reach the team's records: ${y.problem}.${y.at ? ` Last checked ${ago(y.at)}` : ""}`
         : y.unsent ? "Some records here haven't been shared yet. Run stage8 sync in this project"
-        : y.at ? `In step with the team, checked ${when(y.at)}` : "Checking the team's records"));
+        : y.at ? "In step with the team" : "Checking the team's records"));
     }
     if (who) { const a = el("a", "", "See profile"); a.href = "#/person/" + encodeURIComponent(who); head.append(el("p", "role", role(who, p.roles.get(who)), " ", a)); }
     const box = el("section", "project", head);
+    box.id = "p" + p.i;
     main.append(box);
     if (p.error) { box.append(el("p", "note", p.error)); continue; }
     if (Object.keys(p.tooling).length) box.append(setup(p, data.stages, "setup" + p.i));
     box.append(el("div", "grid names", el("span", "", rows.length < p.releases.length ? `${rows.length} of ${plural(p.releases.length, "commit")} match` : "Commits, newest first"),
-      el("span", "stations", ...data.stages.map(s => el("span", "", s)))));
+      el("span", "stations", ...data.stages.map(s => {
+        const o = who_is((p.tooling[s] || {}).owner || ""), n = el("span", "", o ? face(o, "s") : "", s);
+        n.title = o ? `${o} looks after ${s}` : `Nobody looks after ${s} yet`;
+        return n;
+      }))));
     rows.forEach(r => {
       const key = p.i + r.sha, id = "r" + key;
-      const row = el("button", "row grid", el("span", "what", el("b", "", r.change), el("span", "result", r.result), el("span", "", [r.ticket && `Ticket ${r.ticket}`, when(r.at)].filter(Boolean).join(", "))), track(r, data.stages));
-      const more = details(r, data.stages);
+      const row = el("button", "row grid", el("span", "what", face(who_is(r.author)), el("span", "", el("b", "", r.change),
+        el("span", "sub", el("span", "pill " + r.tone, r.result), r.ticket ? el("span", "", `Ticket ${r.ticket}`) : "", time(r.at)))), track(r, data.stages));
+      const more = el("div", "fold", el("div", "", details(r, data.stages)));
       row.id = id; row.type = "button"; more.id = id + "d";
       row.setAttribute("aria-controls", more.id);
-      const show = on => { more.hidden = !on; row.setAttribute("aria-expanded", on); };
+      const show = on => { more.classList.toggle("on", on); more.inert = !on; row.setAttribute("aria-expanded", on); };
       show(open.has(key));
       row.onclick = () => { open.has(key) ? open.delete(key) : open.add(key); show(open.has(key)); };
-      box.append(el("div", `release ${r.tone === "live" ? "live-row" : r.tone}`, row, more));
+      box.append(el("div", "release", row, more));
     });
     if (p.hidden) box.append(el("p", "note", `${p.hidden} older commits not shown, and not searched.`));
   }
@@ -1942,14 +1997,45 @@ function render() {
   const total = data.projects.length, on = q || g || who || st;
   const gs = new Set(shown.map(x => x.p.group).filter(Boolean)).size, bad = shown.filter(x => x.failed).length;
   $("clear").hidden = !on;
+  $("tabs").replaceChildren(...[["", "All"], ["live", "Live"], ["bad", "Needs attention"], ["idle", "Not run"]].map(([v, t]) => {
+    const b = el("button", "", t, el("small", "", String(counts[v])));
+    b.type = "button"; b.id = "tab-" + v; b.setAttribute("aria-pressed", st === v);
+    b.onclick = () => { st = v; render(); };
+    return b;
+  }));
   $("sum").textContent = [on ? `Showing ${shown.length} of ${plural(total, "project")}` : plural(total, "project"),
     gs ? `in ${plural(gs, "group")}` : ""].filter(Boolean).join(" ") + (shown.length ? bad ? `, ${bad} where the newest commit failed` : ", no failures in the newest commits" : "");
   if (focus && $(focus)) $(focus).focus();
 }
+let st = "";
+function jump(data, state) {
+  const box = $("jump"), sorted = [...data.projects].sort((a, b) => !a.group - !b.group || a.group.localeCompare(b.group) || a.i - b.i);
+  const kids = [];
+  let last = "";
+  for (const p of sorted) {
+    if (p.group !== last) kids.push(el("p", "", p.group || "No group"));
+    last = p.group;
+    const s = state(p), newest = p.releases[0], b = el("button", "", el("span", "dot " + (p.error ? "bad" : s.bad ? newest.tone : s.live ? "live" : newest && newest.tone === "good" ? "good" : "")), el("span", "", p.name));
+    b.type = "button"; b.title = s.bad ? "Needs attention" : s.live ? "Live" : "Nothing live";
+    b.onclick = () => {
+      if (page()) { location.hash = "#/"; }
+      if (!$("p" + p.i)) { $("filters").reset(); st = ""; }
+      setTimeout(() => { render(); $("p" + p.i).scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"}); }, 30);
+    };
+    kids.push(b);
+  }
+  const top = box.scrollTop;
+  box.replaceChildren(...kids);
+  box.scrollTop = top;
+}
+const theme = $("theme"), dark = () => document.documentElement.dataset.theme === "dark";
+const label = () => theme.textContent = dark() ? "Light mode" : "Dark mode";
+theme.onclick = () => { document.documentElement.dataset.theme = dark() ? "light" : "dark"; label(); try { localStorage.setItem("stage8-theme", dark() ? "dark" : "light"); } catch {} };
+label();
 addEventListener("hashchange", () => { render(); scrollTo(0, 0); });
 $("filters").oninput = render;
 $("filters").onsubmit = e => e.preventDefault();
-$("filters").onreset = () => setTimeout(() => { render(); $("q").focus(); });
+$("filters").onreset = () => { st = ""; setTimeout(() => { render(); }); };
 
 draw(first);
 const sync = $("sync");
@@ -1957,6 +2043,7 @@ if (first.updates) {
   let seen = "";
   sync.textContent = "Updates by itself";
   setInterval(async () => {
+    for (const n of document.querySelectorAll("time")) n.textContent = ago(n.dateTime);
     try {
       const text = await (await fetch("/data.json")).text();
       if (text !== seen) { seen = text; draw(JSON.parse(text)); }
@@ -2166,6 +2253,12 @@ def github_roles(repo):
             "checked": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
 
 
+def short(path):
+    """A folder the way people write it, with ~ for home."""
+    home = Path.home().resolve()
+    return str(Path("~") / path.relative_to(home)) if path.is_relative_to(home) else str(path)
+
+
 class Board:
     """Reads projects from disk, and re-reads one only when something in it has changed."""
 
@@ -2174,6 +2267,7 @@ class Board:
         self.cache, self.lock = {}, threading.Lock()
         self.me = [git("config", k, check=False).stdout.strip() for k in ("user.email", "user.name")]
         self.access, self.synced = {}, {}
+        self.folder = short(projects[0] if len(projects) == 1 else Path(START).resolve())
 
     def sync(self, path, remote):
         """Fetch only: opening a dashboard should never send anything."""
@@ -2220,9 +2314,10 @@ class Board:
                     views.append({"name": path.name, "path": str(path), "releases": [],
                                   "group": group_of({}, path), "tooling": {}, "live": "",
                                   "error": f"cannot read this folder: {e.strerror}"})
-            views = [{**v, "access": self.access.get(v.get("repo"), {}),
+            views = [{**v, "where": short(Path(v["path"])) if self.logs else "", "access": self.access.get(v.get("repo"), {}),
                       "sync": self.synced.get(Path(v["path"]), {})} for v in views]
-            return {"projects": views, "stages": STAGES, "tool": __version__, "me": self.me if self.logs else []}
+            return {"projects": views, "stages": STAGES, "tool": __version__, "me": self.me if self.logs else [],
+                    "folder": self.folder if self.logs else ""}
 
 
 def page_with(data):
@@ -2604,6 +2699,9 @@ def main(argv=None):
     except Stage8Error as e:
         print(f"stage8: {e}", file=sys.stderr)
         return 2
+    except BrokenPipeError:  # the reader went away, as with `stage8 tools | head`
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
     except KeyboardInterrupt:
         print("\nstage8: interrupted", file=sys.stderr)
         return 130
