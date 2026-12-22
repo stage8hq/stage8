@@ -1,10 +1,10 @@
 ---
-intent: Show how stage8 works for a team
-anchor: 70746953050bfc4ce6540672544719db82917272
+intent: Show who looks after each stage
+anchor: 26cd83098147fd0418aa7ea794826f84b17b7307
 created: '2026-12-22'
 ---
 
-# Show how stage8 works for a team
+# Show who looks after each stage
 
 ## Done when
 
