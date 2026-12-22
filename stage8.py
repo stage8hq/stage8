@@ -29,7 +29,7 @@ from pathlib import Path
 
 import yaml
 
-__version__ = "0.13.0"
+__version__ = "0.14.0"
 RECORD_VERSION = 1
 
 CONFIG = "stage8.yaml"
@@ -1664,6 +1664,10 @@ h1,h2,h3{letter-spacing:-.015em;line-height:1.2}
 .stop{position:relative;height:24px;display:grid;place-items:center;grid-row:1}
 .ref{grid-row:2;font-size:12px;line-height:1.3;color:var(--soft);padding:5px 2px 0;align-self:start;overflow:hidden;text-overflow:ellipsis}
 .ref a{color:inherit;text-decoration-color:var(--off)}.ref a:hover{color:var(--line);text-decoration-color:currentColor}
+button.stop{border:0;background:none;padding:0;cursor:pointer;width:100%}
+button.stop i{transition:box-shadow .12s}button.stop:hover i{box-shadow:0 0 0 4px var(--tint)}
+button.stop.chosen i{box-shadow:0 0 0 3px var(--sheet),0 0 0 5px var(--line)}button.stop.failed.chosen i{box-shadow:0 0 0 3px var(--sheet),0 0 0 5px var(--bad)}
+button.stop:focus-visible{outline-offset:0;border-radius:8px}
 .stop::before{content:"";position:absolute;top:10.5px;left:-50%;width:100%;height:3px;background:var(--rule)}
 .stop:first-child::before{display:none}.reached::before{background:var(--line)}
 .stop i{position:relative;z-index:1;width:14px;height:14px;border-radius:50%;background:var(--sheet);border:3px solid var(--off);display:grid;place-items:center}
@@ -1684,6 +1688,12 @@ h1,h2,h3{letter-spacing:-.015em;line-height:1.2}
 .fold>div{overflow:hidden;visibility:hidden;transition:visibility .22s}
 .fold.on{grid-template-rows:1fr}.fold.on>div{visibility:visible}
 .details{background:var(--open);border-radius:10px;padding:18px;margin:2px 0 14px;display:grid;grid-template-columns:minmax(0,40fr) minmax(0,60fr);gap:20px 16px}
+.bar-top{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.details .bar-top h3{margin:0;padding:0;line-height:1.3;font-size:17px}.bar-top h3::first-letter{text-transform:uppercase}.bar-top .aside{color:var(--soft)}
+.turn{margin-left:auto;display:flex;flex-wrap:wrap;gap:6px}
+.turn button{border:1px solid var(--rule);background:var(--sheet);border-radius:8px;padding:4px 12px;cursor:pointer}
+.turn button:hover:not(:disabled){border-color:var(--line);color:var(--line)}.turn button:disabled{color:var(--off);cursor:default}
+.steps.plain li{grid-template-columns:1fr auto}
 dl{margin:0}dt{color:var(--soft);font-size:13px}dd{margin:0 0 12px;overflow-wrap:anywhere}
 .steps{margin:0;padding:0;list-style:none}
 .steps li{display:grid;grid-template-columns:76px 1fr auto;gap:0 12px;padding:4px 0}
@@ -1792,17 +1802,19 @@ function face(name, size) {
 const when = t => new Date(t).toLocaleString(undefined, {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"});
 const took = ms => ms == null ? "" : ms < 1000 ? "" : ms < 60000 ? Math.round(ms / 1000) + "s" : Math.floor(ms / 60000) + "m " + Math.round(ms % 60000 / 1000) + "s";
 
-function track(r, stages) {
+function track(r, stages, id) {
   const t = el("div", "stations track"), said = [];
   let last = -1;
   stages.forEach((s, i) => { if (r.stages[s]) last = i; });
   stages.forEach((s, i) => {
     const status = (r.stages[s] || {}).status || "missed";
-    const stop = el("span", `stop ${status}${i <= last ? " reached" : ""}`, el("i"));
+    const stop = el("button", `stop ${status}${i <= last ? " reached" : ""}`, el("i"));
     stop.style.gridColumn = i + 1;
-    stop.title = `${s}: ${WORDS[status] || status}`;
+    stop.type = "button"; stop.id = `${id}-${s}`; stop.dataset.stage = s;
+    stop.title = `${s}: ${WORDS[status] || status}. Open this checkpoint`;
+    stop.setAttribute("aria-label", `${s} checkpoint: ${WORDS[status] || status}`);
     t.append(stop);
-    said.push(stop.title);
+    said.push(`${s}: ${WORDS[status] || status}`);
     const ref = (r.stages[s] || {}).ref || {};
     if (ref.text) {
       const at = el("span", "ref", link(ref.text, ref.url)), on = r.stages[s].ran_on || {};
@@ -1908,6 +1920,40 @@ function brief(p) {
   return box;
 }
 
+function checkLine(x, label) {
+  const bad = x.status === "failed";
+  const text = x.status === "waived" ? `${x.name} skipped: ${x.reason}${x.until ? ` (until ${x.until})` : ""}` : `${x.name} ${bad ? "failed" : "passed"}${(x.tools || []).length ? ` (${x.tools.join(", ")})` : ""}`;
+  const li = el("li", "", el("span", "stage", label), el("span", bad ? "no" : "", text, x.link ? " " : "", x.link ? link("Open", x.link) : ""), el("span", "stage", took(x.ms)));
+  if (bad) li.append(el("pre", "", [x.log, x.error].filter(Boolean).join("\n")));
+  return li;
+}
+
+// A checkpoint is one stage of one run: the smallest complete piece of a delivery.
+function checkpoint(r, s, stages, p, go) {
+  const x = r.stages[s], status = x ? x.status : "missed", back = x && x.back, now = p.tooling[s] || {owners: [], steps: []};
+  const tone = back ? "back" : {passed: "good", failed: "bad", running: "busy"}[status] || "", word = back ? (r.back === "rolled_back" ? "Rolled back" : "Rollback failed") : WORDS[status] || status;
+  const facts = el("dl"), on = (x && x.ran_on) || {}, ref = (x && x.ref) || {}, owners = x ? (x.owner || "").split(", ").filter(Boolean) : now.owners;
+  for (const [k, v] of [["For the run", r.change], ["Looked after by", owners.length ? all(p, owners) : "Nobody assigned"],
+      ["Run by", x && x.ran_by ? named(p, x.ran_by) : ""], ["Ran on", on.name ? link(on.name, on.url) : ""],
+      ["See it", ref.url ? link(ref.all || ref.text, ref.url) : ""], ["When", x && x.at ? when(x.at) : ""]])
+    if (v) facts.append(el("dt", "", k), el("dd", "", v));
+  const list = el("ul", "steps plain"), i = stages.indexOf(s);
+  if (!x) {
+    list.append(el("li", "", el("span", "", `This run hasn't reached ${s}.` + (now.steps.length ? " When it does, these checks will run:" : ""))));
+    now.steps.forEach(t => list.append(el("li", "", el("span", "stage", t.name + (t.tools.length ? ` (${t.tools.join(", ")})` : "")))));
+  } else {
+    x.steps.forEach(t => { const li = checkLine(t, ""); li.firstChild.remove(); list.append(li); });
+    if (x.error && !x.steps.some(t => t.status === "failed")) list.append(el("li", "", el("span", "no", x.error)));
+    if (!x.steps.length && !x.error) list.append(el("li", "", el("span", "", status === "running" ? "Running now" : "Nothing is needed here at this tier.")));
+    if (back) list.append(el("li", "", el("span", r.back === "rolled_back" ? "" : "no", r.back === "rolled_back" ? "A later checkpoint failed, so the previous version was put back" : "Rolling back failed: the live site needs attention now")));
+  }
+  const b = (text, to, off) => { const n = el("button", "", text); n.type = "button"; n.disabled = !!off; n.onclick = () => go(to); return n; };
+  return el("div", "details point",
+    el("div", "bar-top", el("h3", "", `${s} checkpoint`), el("span", "pill " + tone, word[0].toUpperCase() + word.slice(1)), el("span", "aside", `${i + 1} of ${stages.length}`),
+      el("span", "turn", b("Previous", stages[i - 1], i === 0), b("Next", stages[i + 1], i === stages.length - 1), b("Open whole run", ""))),
+    facts, list);
+}
+
 function details(r, stages, p) {
   const facts = el("dl"), runners = [...new Set(stages.map(s => (r.stages[s] || {}).ran_by).filter(Boolean))];
   for (const [k, v, url] of [["Why", r.intent || (r.ticket ? "" : "No plan recorded")], ["Ticket", r.ticket, r.ticket_link],
@@ -1925,13 +1971,7 @@ function details(r, stages, p) {
     if (on.name) bits.push(el("span", "", "ran on ", link(on.name, on.url)));
     const who = bits.length;
     if (who && stage.steps.length) list.append(el("li", "", el("b", "", s), el("span", "stage", ...bits.flatMap((b, i) => i ? [", ", b] : [b])), ref.url ? link(ref.text, ref.url) : ""));
-    stage.steps.forEach((x, i) => {
-      const bad = x.status === "failed";
-      const text = x.status === "waived" ? `${x.name} skipped: ${x.reason}${x.until ? ` (until ${x.until})` : ""}` : `${x.name} ${bad ? "failed" : "passed"}${(x.tools || []).length ? ` (${x.tools.join(", ")})` : ""}`;
-      const li = el("li", "", el("span", "stage", i || who ? "" : s), el("span", bad ? "no" : "", text, x.link ? " " : "", x.link ? link("Open", x.link) : ""), el("span", "stage", took(x.ms)));
-      if (bad) li.append(el("pre", "", [x.log, x.error].filter(Boolean).join("\n")));
-      list.append(li);
-    });
+    stage.steps.forEach((x, i) => list.append(checkLine(x, i || who ? "" : s)));
     if (stage.error && stage.steps.length && !stage.steps.some(x => x.status === "failed"))
       list.append(el("li", "", el("span"), el("span", "no", stage.error)));
   }
@@ -2023,7 +2063,7 @@ function profile(main, n, ps) {
   did.sort((a, b) => new Date(b.r.at) - new Date(a.r.at));
   const list = el("ul", "person");
   for (const {p, r, what} of did.slice(0, 20)) {
-    const go = el("a", "", r.change); go.href = "#/"; go.onclick = () => { $("filters").reset(); st = ""; $("q").value = r.sha; open.add(p.i + r.sha); };
+    const go = el("a", "", r.change); go.href = "#/"; go.onclick = () => { $("filters").reset(); st = ""; $("q").value = r.sha; points.delete(p.i + r.sha); open.add(p.i + r.sha); };
     list.append(el("li", "", el("span", "main", go), el("span", "aside", `${p.name}: ${what.join(" and ")}. ${r.result}, ${ago(r.at)}`)));
   }
   main.append(el("section", "project", head,
@@ -2153,13 +2193,34 @@ function render() {
     rows.forEach(r => {
       const key = p.i + r.sha, id = "r" + key;
       const head = el("button", "what", face(who_is(r.author)), el("span", "", el("b", "", r.change),
-        el("span", "sub", el("span", "pill " + r.tone, r.result), el("span", "", who_is(r.author), does(title(p, who_is(r.author)))), r.tier ? el("span", "", `Tier ${r.tier}`) : "", r.ticket && !r.stages.plan ? el("span", "", `Ticket ${r.ticket}`) : "", time(r.at)))), row = el("div", "row grid", head, track(r, data.stages));
-      const more = el("div", "fold", el("div", "", details(r, data.stages, p)));
+        el("span", "sub", el("span", "pill " + r.tone, r.result), el("span", "", who_is(r.author), does(title(p, who_is(r.author)))), r.tier ? el("span", "", `Tier ${r.tier}`) : "", r.ticket && !r.stages.plan ? el("span", "", `Ticket ${r.ticket}`) : "", time(r.at)))), row = el("div", "row grid", head, track(r, data.stages, id));
+      const inner = el("div"), more = el("div", "fold", inner);
       head.id = id; head.type = "button"; more.id = id + "d";
       head.setAttribute("aria-controls", more.id);
-      const show = on => { more.classList.toggle("on", on); more.inert = !on; head.setAttribute("aria-expanded", on); };
-      show(open.has(key));
-      row.onclick = e => { if (e.target.closest("a")) return; open.has(key) ? open.delete(key) : open.add(key); show(open.has(key)); };
+      // Click the run for all eight checkpoints, or one dot for just that one.
+      const show = () => {
+        const s = points.get(key), on = !!s || open.has(key);
+        if (on) inner.replaceChildren(s ? checkpoint(r, s, data.stages, p, go) : details(r, data.stages, p));
+        more.classList.toggle("on", on); more.inert = !on;
+        head.setAttribute("aria-expanded", !s && on);
+        for (const d of row.querySelectorAll("button.stop")) { d.classList.toggle("chosen", d.dataset.stage === s); d.setAttribute("aria-expanded", d.dataset.stage === s); }
+      };
+      const go = s => {
+        open.delete(key);
+        if (s) points.set(key, s); else { points.delete(key); open.add(key); }
+        show();
+        (s ? $(`${id}-${s}`) : head).focus({preventScroll: true});
+      };
+      show();
+      row.onclick = e => {
+        if (e.target.closest("a")) return;
+        const dot = e.target.closest("button.stop"), s = dot && dot.dataset.stage;
+        if (s && points.get(key) !== s) { go(s); return; }
+        const was = open.has(key);
+        points.delete(key); open.delete(key);
+        if (!s && !was) open.add(key);
+        show();
+      };
       body.append(el("div", "release", row, more));
     });
     if (p.hidden) body.append(el("p", "note", `${p.hidden} older commits not shown, and not searched.`));
@@ -2187,7 +2248,7 @@ function folder() {
   n.append(d);
   return n;
 }
-const views = new Map();
+const views = new Map(), points = new Map();
 function jump(data, state) {
   const box = $("jump"), sorted = [...data.projects].sort((a, b) => !a.group - !b.group || a.group.localeCompare(b.group) || a.i - b.i);
   const kids = [];

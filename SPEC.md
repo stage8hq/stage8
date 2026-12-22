@@ -14,6 +14,9 @@ A tool MUST NOT let a project remove, rename, add or reorder stages. A stage MUS
 every stage before it is satisfied for the same commit. A stage is satisfied when its latest
 status is `passed`, `waived` or `noop`.
 
+One stage of one run is a **checkpoint**. Each entry in the record (section 5) describes one attempt at
+one checkpoint.
+
 ## 2. Steps and tiers
 
 A stage contains named steps. A project declares one tier, and MUST supply or waive every step

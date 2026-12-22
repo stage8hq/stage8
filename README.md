@@ -249,6 +249,15 @@ records, put the private key in a repository secret named `STAGE8_SIGNING_KEY`.
 
 A squash or merge creates a new SHA, so `main` runs all the stages again on what actually ships.
 
+## The words stage8 uses
+
+    group → project → run → checkpoint → check
+
+A **run** is one commit going through the eight stages. A **checkpoint** is one stage of one run: the
+smallest complete piece of a delivery, with what was done, for which change, by whom, where, when, and
+whether it passed. It passes when all of its **checks** do. On the dashboard each dot is a checkpoint.
+Click a dot to open that one, or the run to open all eight.
+
 ## How it maps to GitHub
 
 | In stage8 | On GitHub |
@@ -257,6 +266,7 @@ A squash or merge creates a new SHA, so `main` runs all the stages again on what
 | Project | A repository (not GitHub's planning boards, which are also called Projects) |
 | Ticket | An issue |
 | Run | A commit, and the Actions run that released it |
+| Checkpoint | One stage of that run. GitHub has no name for it |
 
 ## The spec
 
@@ -268,6 +278,8 @@ compatible tool. It is a draft, and will change with what early users find.
     python3 -m unittest discover tests
 
 ## Changes
+
+**0.14.0** names the checkpoint, and opens one at a time on the dashboard.
 
 **0.13.0** shows the tier each project has earned from its runs, groups by folder throughout, and puts
 each project's repository under its name.

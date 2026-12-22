@@ -1,10 +1,10 @@
 ---
-intent: Show earned tiers, repository names, roles and where each stage was done
-anchor: 6892fcd5a6c0b2f3e60246fe80c1bbb3c50fe901
+intent: Name the checkpoint and open one at a time on the dashboard
+anchor: b503a3eec092e7ef6cb892b38bae9157a1b3e0f0
 created: '2026-12-22'
 ---
 
-# Show earned tiers, repository names, roles and where each stage was done
+# Name the checkpoint and open one at a time on the dashboard
 
 ## Done when
 
