@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import concurrent.futures
 import contextlib
 import csv
 import datetime as dt
@@ -28,12 +29,13 @@ from pathlib import Path
 
 import yaml
 
-__version__ = "0.10.0"
+__version__ = "0.11.1"
 RECORD_VERSION = 1
 
 CONFIG = "stage8.yaml"
 PLAN = ".stage8/plan.md"
 SIGNERS = ".stage8/signers"
+BRIEF = ".stage8/brief.md"
 NOTES = "stage8"
 STAGES = ["plan", "code", "build", "test", "release", "deploy", "operate", "monitor"]
 
@@ -161,14 +163,22 @@ def validate(cfg, tier=None):
     """Return (errors, gaps). Gaps are (stage, step) pairs the tier needs and nobody supplied."""
     errors, gaps = [], []
     unknown = set(cfg) - {"stage8", "project", "tier", "default_branch", "owner", "group", "people", "sync",
+                          "roles", "site",
                           "stages"}
     errors += [f"unknown top-level key '{k}'" for k in sorted(map(str, unknown))]
     if cfg.get("stage8") != 1:
         errors.append("'stage8: 1' (the schema version) is required")
     if not isinstance(cfg.get("project"), str) or not cfg.get("project"):
         errors.append("'project' must be a name")
-    errors += [f"'{k}' must be a name" for k in ("owner", "group", "sync")
+    errors += [f"'{k}' must be a name" for k in ("group", "sync")
                if k in cfg and not is_name(cfg[k])]
+    if "owner" in cfg and not names_in(cfg["owner"]):
+        errors.append("'owner' must be a name, or a list of names")
+    if "site" in cfg and not re.fullmatch(r"https?://[^\s/]\S*", str(cfg["site"])):
+        errors.append("'site' must be a web address starting with http:// or https://")
+    roles = cfg.get("roles") or {}
+    if not isinstance(roles, dict) or not all(is_name(k) and is_name(v) for k, v in roles.items()):
+        errors.append("'roles' must map each name to a role")
     people, taken = cfg.get("people") or {}, {}
     if not isinstance(people, dict) or not all(
             is_name(n) and isinstance(v, list) and all(is_name(x) for x in v)
@@ -200,8 +210,8 @@ def validate(cfg, tier=None):
         if not isinstance(body, dict):
             errors.append(f"{s}: must be a mapping of step names to commands")
             continue
-        if "owner" in body and not is_name(body["owner"]):
-            errors.append(f"{s}: 'owner' must be a name")
+        if "owner" in body and not names_in(body["owner"]):
+            errors.append(f"{s}: 'owner' must be a name, or a list of names")
         arts = body.get("artifacts")
         if arts is not None:
             if s != "build":
@@ -244,6 +254,12 @@ def validate(cfg, tier=None):
 
 def is_name(v):
     return isinstance(v, str) and bool(v.strip()) and "\n" not in v
+
+
+def names_in(v):
+    """One name or several, always as a list. Empty means it wasn't valid."""
+    v = v if isinstance(v, list) else [v]
+    return v if v and all(map(is_name, v)) else []
 
 
 def check_step(name, step):
@@ -389,7 +405,8 @@ def tooling(cfg, package_json, commands=True):
             steps.append({"name": name, "tools": tools_in(step, scripts),
                           "link": link_of(step), "home": tool_home(link_of(step)),
                           **({"command": shown.strip()} if commands else {})})
-        out[s] = {"owner": body.get("owner") or cfg.get("owner") or "", "steps": steps,
+        owners = names_in(body.get("owner") or cfg.get("owner") or "")
+        out[s] = {"owner": ", ".join(owners), "owners": owners, "steps": steps,
                   "waived": sorted(waivers_of(cfg, s))}
     return out
 
@@ -1572,10 +1589,10 @@ h1,h2,h3{letter-spacing:-.015em;line-height:1.2}
 .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:22px}
 .filters[hidden],.key[hidden]{display:none}
 .filters input,.filters select,.filters #clear{height:40px;border:1px solid var(--rule);background:var(--sheet);border-radius:10px;padding:0 12px;box-shadow:var(--shade)}
-.filters input{flex:1 1 220px;min-width:0}.filters select{max-width:200px}
+.filters input{flex:1 1 180px;min-width:0}.filters select{max-width:150px}
 .filters #clear{color:var(--line);font-weight:600;cursor:pointer}
 .tabs{display:flex;background:var(--rule);border-radius:10px;padding:3px;max-width:100%;overflow-x:auto}
-.tabs button{border:0;background:none;border-radius:8px;height:34px;padding:0 12px;color:var(--soft);cursor:pointer;white-space:nowrap}
+.tabs button{border:0;background:none;border-radius:8px;height:34px;padding:0 10px;color:var(--soft);cursor:pointer;white-space:nowrap}
 .tabs button[aria-pressed=true]{background:var(--sheet);color:var(--ink);font-weight:600;box-shadow:var(--shade)}
 .tabs small{font-size:13px;margin-left:5px;opacity:.8}
 .hide{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -1588,12 +1605,13 @@ h1,h2,h3{letter-spacing:-.015em;line-height:1.2}
 .head p{margin:0;color:var(--soft);overflow-wrap:anywhere}
 .head p.live{flex-basis:100%;color:var(--ink);display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
 .head .meta{flex-basis:100%;font-size:13.5px}
-.head .warn{color:var(--back)}.head .role{flex-basis:100%;color:var(--ink)}
+.head p.down{color:var(--bad)}.head .warn{color:var(--back)}.head .role{flex-basis:100%;color:var(--ink)}
 .pill{display:inline-block;border-radius:99px;padding:2px 10px;font-size:13px;font-weight:600;background:var(--page);color:var(--soft);white-space:nowrap}
 .pill.live{background:var(--oktint);color:var(--ok)}.pill.good,.pill.busy{background:var(--tint);color:var(--line)}
 .pill.bad{background:var(--badtint);color:var(--bad)}.pill.back{background:var(--backtint);color:var(--back)}
 .who{flex:none;display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;font-weight:600;font-size:13px;line-height:1;background:hsl(var(--h) 55% 90%);color:hsl(var(--h) 60% 28%)}
 [data-theme=dark] .who{background:hsl(var(--h) 32% 28%);color:hsl(var(--h) 70% 86%)}
+.faces{display:flex}.faces .who+.who{margin-left:-7px;box-shadow:0 0 0 2px var(--sheet)}
 .who.s{width:24px;height:24px;font-size:10.5px}.who.none{background:none;border:1.5px dashed var(--off);color:var(--soft)}
 .grid{display:grid;grid-template-columns:minmax(0,40fr) minmax(0,60fr);column-gap:16px;align-items:center}
 .stations{display:grid;grid-template-columns:repeat(8,1fr);text-align:center}
@@ -1632,10 +1650,24 @@ dl{margin:0}dt{color:var(--soft);font-size:13px}dd{margin:0 0 12px;overflow-wrap
 .steps li{display:grid;grid-template-columns:76px 1fr auto;gap:0 12px;padding:4px 0}
 .steps .stage{color:var(--soft)}.steps .no{color:var(--bad);font-weight:600}
 pre{grid-column:1/-1;margin:8px 0;padding:14px;border-radius:8px;background:var(--badtint);overflow:auto;max-height:280px;font:13px/1.55 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
-.setup{margin:0 0 18px}
-.setup summary{cursor:pointer;color:var(--line);font-weight:600;width:max-content;max-width:100%;border-radius:6px}
-.setup .scroll,.wide{overflow-x:auto}
-.setup .scroll{background:var(--open);border-radius:10px;padding:8px 18px;margin-top:10px}
+.wide{overflow-x:auto}
+.views{display:flex;gap:22px;border-bottom:1px solid var(--rule);margin:0 0 16px;overflow-x:auto}
+.views button{border:0;background:none;padding:8px 0 10px;color:var(--soft);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.views button:hover{color:var(--ink)}
+.views button[aria-selected=true]{color:var(--ink);font-weight:600;border-color:var(--line)}
+.views :focus-visible{outline-offset:-2px}
+.pill.on{background:var(--oktint);color:var(--ok)}.pill.offline{background:var(--badtint);color:var(--bad)}
+.people{display:grid;gap:8px}.people>span{display:flex;gap:10px;align-items:center}
+.people small{display:block;color:var(--soft)}
+.brief{max-width:74ch;padding-bottom:12px}.brief h3{margin:22px 0 6px}.brief p{margin:0 0 10px}
+.brief ul{margin:0 0 10px;padding-left:22px}.brief li{margin:4px 0}
+.brief .todo{list-style:none;padding:0}.brief .todo li{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--rule);margin:0}
+.brief .todo li:last-child{border:0}.brief .todo li>span:nth-child(2){flex:1 1 200px}
+.box{flex:none;width:18px;height:18px;border-radius:5px;border:2px solid var(--off);display:inline-grid;place-items:center}
+.box.done{background:var(--ok);border-color:var(--ok)}
+.box.done::after{content:"";width:4px;height:8px;border:solid var(--sheet);border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.brief code{font:13px ui-monospace,Consolas,monospace;background:var(--page);border-radius:4px;padding:1px 5px}
+.bar{height:6px;border-radius:9px;background:var(--rule);overflow:hidden;max-width:320px;margin:4px 0 16px}.bar i{display:block;height:100%;background:var(--ok)}
 table{border-collapse:collapse;width:100%;min-width:600px}
 th,td{text-align:left;vertical-align:top;padding:10px 16px 10px 0;border-bottom:1px solid var(--rule);font-weight:400}
 tr:last-child>*{border-bottom:0}thead tr:last-child>*{border-bottom:1px solid var(--rule)}
@@ -1741,12 +1773,10 @@ function track(r, stages) {
   return t;
 }
 
-function setup(p, stages, key) {
-  const box = el("details", "setup"), rows = el("tbody");
-  let missing = 0;
+function team(p, stages) {
+  const rows = el("tbody");
   for (const s of stages) {
     const x = p.tooling[s], checks = el("td"), tools = el("td");
-    if (!x.owner) missing++;
     for (const t of x.steps) {
       checks.append(el("div", "", t.name, t.home && t.tools[0] === "stage8" ? " " : "", t.home && t.tools[0] === "stage8" ? link("Open", t.home) : "", t.command ? el("span", "cmd", t.command) : ""));
       const names = t.tools.length ? t.tools : t.home ? [new URL(t.home).hostname] : [];
@@ -1759,12 +1789,53 @@ function setup(p, stages, key) {
     for (const n of x.waived) checks.append(el("div", "", n + " (skipped with a reason)"));
     if (!checks.children.length) checks.append("Nothing needed");
     if (!tools.children.length) tools.append(x.steps.length ? "Own script" : "None");
-    rows.append(el("tr", "", el("th", "", s), el("td", x.owner ? "" : "nobody", x.owner ? person(x.owner) : "Nobody assigned"), tools, checks));
+    rows.append(el("tr", "", el("th", "", s), el("td", "", x.owners.length ? el("div", "people", ...x.owners.map(o => { const n = who_is(o), t = title(p, n); return el("span", "", face(n, "s"), el("span", "", person(n), t ? el("small", "", t) : "")); })) : el("span", "nobody", "Nobody assigned")), tools, checks));
   }
-  box.append(el("summary", "", "Tools and owners" + (missing ? `: ${missing} stage${missing === 1 ? " has" : "s have"} no owner` : "")),
-    el("div", "scroll", el("table", "", el("thead", "", el("tr", "", ...["Stage", "Owner", "Tools", "Checks"].map(h => el("th", "", h)))), rows)));
-  box.open = open.has(key);
-  box.ontoggle = () => box.open ? open.add(key) : open.delete(key);
+  return el("div", "wide", el("table", "", el("thead", "", el("tr", "", ...["Stage", "Looked after by", "Tools", "Checks"].map(h => el("th", "", h)))), rows));
+}
+const title = (p, n) => (Object.entries(p.roles_by || {}).find(([k]) => who_is(k) === n) || [])[1] || "";
+
+// A small, safe part of Markdown: headings, lists, ticks, bold, code and links.
+function inline(text) {
+  const out = [];
+  let rest = text;
+  for (let m; (m = /\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:[^\s)]+)\)|(https?:\/\/[^\s<>)]+)/.exec(rest));) {
+    out.push(rest.slice(0, m.index), m[1] ? el("b", "", m[1]) : m[2] ? el("code", "", m[2]) : link(m[3] || m[5], m[4] || m[5]));
+    rest = rest.slice(m.index + m[0].length);
+  }
+  return [...out, rest];
+}
+const TODO = /^\s*[-*] \[([ xX])\] (.*)/;
+function progress(p) {
+  const all = p.brief.split("\n").map(l => TODO.exec(l)).filter(Boolean);
+  return {all: all.length, done: all.filter(m => m[1] !== " ").length};
+}
+function brief(p) {
+  if (!p.brief.trim()) return el("p", "note", "No brief yet. Run stage8 brief in this project to write down what it is for and what it must do.");
+  const box = el("div", "brief"), n = progress(p);
+  let list = null, para = null;
+  const tickets = [...new Set(p.releases.map(r => r.ticket).filter(t => t.length > 2))];
+  if (n.all) {
+    const bar = el("i"); bar.style.width = 100 * n.done / n.all + "%";
+    box.append(el("b", "", `${n.done} of ${plural(n.all, "requirement")} done`), el("div", "bar", bar));
+  }
+  for (const line of p.brief.split("\n")) {
+    const head = /^#{1,6} (.*)/.exec(line), todo = TODO.exec(line), item = /^\s*(?:[-*]|\d+\.) (.*)/.exec(line);
+    if (!line.trim()) { para = null; continue; }
+    if (head) { box.append(el("h3", "", ...inline(head[1]))); list = para = null; continue; }
+    if (todo || item) {
+      const kind = todo ? "todo" : "";
+      if (!list || list.className !== kind) box.append(list = el("ul", kind));
+      if (todo) {
+        const t = tickets.find(t => new RegExp("(^|[^\\w-])" + t.replace(/[^\w]/g, "\\$&") + "($|[^\\w-])").test(todo[2])), mine = p.releases.filter(r => r.ticket === t), out = t && mine.some(r => r.result === "Live" || r.result === "Replaced"), at = t && (out ? {tone: "on", result: "Shipped"} : mine.find(r => r.tone !== "idle") || mine[0]), tick = el("span", "box" + (todo[1] !== " " ? " done" : ""));
+        tick.setAttribute("role", "img"); tick.setAttribute("aria-label", todo[1] !== " " ? "Done" : "Not done");
+        list.append(el("li", "", tick, el("span", "", ...inline(todo[2])), at ? el("span", "pill " + at.tone, at.result) : ""));
+      } else list.append(el("li", "", ...inline(item[1])));
+      para = null; continue;
+    }
+    list = null;
+    if (para) para.append(" ", ...inline(line)); else box.append(para = el("p", "", ...inline(line)));
+  }
   return box;
 }
 
@@ -1822,7 +1893,8 @@ function roles(p) {
     const o = out.get(x);
     if (typeof o[what] === "number") o[what]++; else if (what === "owns") o.owns.push(n); else o[what] = n;
   };
-  for (const [s, x] of Object.entries(p.tooling)) add(x.owner, "owns", s);
+  for (const [s, x] of Object.entries(p.tooling)) x.owners.forEach(o => add(o, "owns", s));
+  for (const n of Object.keys(p.roles_by)) add(n, "title", p.roles_by[n]);
   for (const r of p.releases) {
     add(r.author, "wrote");
     r.reviewed_by.split(", ").forEach(e => { if (/@/.test(e)) add(e, "reviewed"); });
@@ -1840,7 +1912,7 @@ function peoplePage(main, people) {
   const list = el("ul", "person");
   for (const [n, ps] of people) {
     const groups = new Set(ps.map(p => p.group).filter(Boolean)).size;
-    list.append(el("li", "", face(n), el("span", "main", person(n), n === latest.you ? ", you" : ""),
+    list.append(el("li", "", face(n), el("span", "main", person(n), n === latest.you ? ", you" : "", ...[...new Set(ps.map(p => p.roles.get(n).title).filter(Boolean))].map(t => el("small", "aside", "  " + t))),
       el("span", "aside", plural(ps.length, "project") + (groups ? ` in ${plural(groups, "group")}` : ""))));
   }
   main.append(el("section", "project", el("p", "note", "Everyone who owns, changed, reviewed, ran or can access a project here."), list));
@@ -1850,7 +1922,7 @@ function profile(main, n, ps) {
   const groups = [...new Set(ps.map(p => p.group).filter(Boolean))], sum = k => ps.reduce((t, p) => t + p.roles.get(n)[k], 0);
   const stages = ps.reduce((t, p) => t + p.roles.get(n).owns.length, 0);
   const ids = Object.keys(known).filter(k => known[k] === n && k !== n.toLowerCase());
-  const head = el("div", "head", face(n), el("h2", "", n), n === latest.you ? el("span", "pill good", "You") : "", ids.length ? el("p", "", "Also " + ids.join(", ")) : "",
+  const head = el("div", "head", face(n), el("h2", "", n), ...[...new Set(ps.map(p => p.roles.get(n).title).filter(Boolean))].map(t => el("p", "", t)), n === latest.you ? el("span", "pill good", "You") : "", ids.length ? el("p", "", "Also " + ids.join(", ")) : "",
     el("p", "live", `Part of ${plural(ps.length, "project")}${groups.length ? ` in ${plural(groups.length, "group")}` : ""}. Looks after ${plural(stages, "stage")}, wrote ${plural(sum("wrote"), "commit")}, reviewed ${sum("reviewed")} and ran ${sum("ran")}.`));
   const rows = el("tbody");
   for (const p of ps) {
@@ -1882,7 +1954,7 @@ function profile(main, n, ps) {
     el("h3", "", "Recent work"), did.length ? list : el("p", "note", "No commits, reviews or runs recorded yet.")));
 }
 function role(who, x) {
-  const parts = [x.owns.length === 8 ? "owns every stage" : x.owns.length ? "owns " + x.owns.join(", ") : "",
+  const parts = [x.title ? "is " + x.title : "", x.owns.length === 8 ? "owns every stage" : x.owns.length ? "owns " + x.owns.join(", ") : "",
     x.github ? `${x.github} on GitHub` : "", x.signs ? "can sign releases" : "", x.wrote ? "wrote " + plural(x.wrote, "commit") : "", x.reviewed ? "reviewed " + x.reviewed : "", x.ran ? "ran " + x.ran : ""];
   return `${who} ${parts.filter(Boolean).join("; ")}`;
 }
@@ -1898,7 +1970,7 @@ function draw(data) {
   latest = data;
   latest.updates = first.updates;
   learn(data.projects);
-  data.projects.forEach((p, i) => { p.i = i; p.roles = roles(p); });
+  data.projects.forEach((p, i) => { p.i = i; p.brief ||= ""; p.roles_by = p.roles_by || p.roles || {}; p.roles = roles(p); });
   data.you = data.me.map(who_is).find(n => data.projects.some(p => p.roles.has(n))) || "";
   const groups = new Map(), people = new Map();
   for (const p of data.projects) {
@@ -1917,7 +1989,7 @@ function draw(data) {
 function render() {
   const data = latest, main = $("main"), focus = document.activeElement && document.activeElement.id;
   const q = $("q").value.trim().toLowerCase(), g = $("g").value, who = $("who").value.slice(2);
-  const state = p => { const n = p.releases[0]; return {live: p.releases.some(r => r.sha === p.live), bad: !!p.error || !!n && ["bad", "back"].includes(n.tone), idle: !!n && n.tone === "idle"}; };
+  const state = p => { const n = p.releases[0]; return {live: p.releases.some(r => r.sha === p.live), on: p.online.ok === true, off: p.online.ok === false, bad: !!p.error || !!n && ["bad", "back"].includes(n.tone), idle: !!n && n.tone === "idle"}; };
   const at = page(), one = at.startsWith("person/");
   $("filters").hidden = $("key").hidden = one || at === "people";
   for (const [id, on] of [["nav-projects", !$("filters").hidden], ["nav-people", $("filters").hidden]])
@@ -1933,16 +2005,16 @@ function render() {
     $("sum").textContent = plural(people.size, "person").replace("persons", "people");
     return;
   }
-  const has = (...t) => t.join("\n").toLowerCase().includes(q), shown = [], counts = {"": 0, live: 0, bad: 0, idle: 0};
+  const has = (...t) => t.join("\n").toLowerCase().includes(q), shown = [], counts = {"": 0, on: 0, off: 0, bad: 0, idle: 0};
   for (const p of data.projects) {
     const live = p.releases.find(r => r.sha === p.live);
     const now = state(p), failed = now.bad;
     if (g && g !== (p.group ? "g:" + p.group : "none")) continue;
     if (who && !p.roles.has(who)) continue;
     let rows = p.releases;
-    if (q && !has(p.name, p.group, ...Object.values(p.tooling).flatMap(x => x.steps.flatMap(t => t.tools))))
+    if (q && !has(p.name, p.group, p.brief, ...Object.values(p.tooling).flatMap(x => x.steps.flatMap(t => t.tools))))
       rows = rows.filter(r => has(r.change, r.ticket, r.intent, r.version, r.sha));
-    if (q && !rows.length && !has(p.name, p.group)) continue;
+    if (q && !rows.length && !has(p.name, p.group, p.brief)) continue;
     for (const k in counts) if (k === "" || now[k]) counts[k]++;
     if (st && !now[st]) continue;
     shown.push({p, rows, live, failed});
@@ -1952,14 +2024,18 @@ function render() {
   let last = null;
   for (const {p, rows, live} of shown) {
     if (p.group !== last && data.projects.some(x => x.group)) {
-      const n = shown.filter(x => x.p.group === p.group).length;
-      main.append(el("h2", "group", p.group || "No group", el("span", "", plural(n, "project"))));
+      const all = shown.filter(x => x.p.group === p.group).map(x => state(x.p)), up = all.filter(x => x.on).length, down = all.filter(x => x.off).length;
+      main.append(el("h2", "group", p.group || "No group", el("span", "", plural(all.length, "project")),
+        up ? el("span", "pill on", `${up} online`) : "", down ? el("span", "pill offline", `${down} offline`) : ""));
     }
     last = p.group;
-    const head = el("div", "head", el("h2", "", p.name), p.tier ? el("span", "pill", `Tier ${p.tier}`) : "");
+    const head = el("div", "head", el("h2", "", p.name), p.tier ? el("span", "pill", `Tier ${p.tier}`) : "",
+      p.online.ok === true ? el("span", "pill on", "Online") : p.online.ok === false ? el("span", "pill offline", "Offline") : "");
     if (!p.error) head.append(live
       ? el("p", "live", el("span", "pill live", "Live"), el("b", "", [live.version, live.change].filter(Boolean).join(", ")), time(live.deployed_at))
       : el("p", "", "Nothing is live yet"));
+    if (p.site && !p.error) head.append(el("p", "live" + (p.online.ok === false ? " down" : ""), link(p.site.replace(/^https?:\/\//, "").replace(/\/$/, ""), p.site),
+      p.online.at ? el("span", "", p.online.ok ? `answered in ${p.online.ms} ms, checked ` : `offline: ${p.online.note}, since `, time(p.online.ok ? p.online.at : p.online.since)) : data.updates ? "checking" : ""));
     if (data.updates && !p.error) {
       const y = p.sync || {};
       head.append(el("p", "meta" + (y.problem || y.unsent ? " warn" : ""), p.where ? p.where + ". " : "", !p.remote ? "Records are only on this computer"
@@ -1972,11 +2048,21 @@ function render() {
     box.id = "p" + p.i;
     main.append(box);
     if (p.error) { box.append(el("p", "note", p.error)); continue; }
-    if (Object.keys(p.tooling).length) box.append(setup(p, data.stages, "setup" + p.i));
-    box.append(el("div", "grid names", el("span", "", rows.length < p.releases.length ? `${rows.length} of ${plural(p.releases.length, "commit")} match` : "Commits, newest first"),
+    const n = progress(p), view = q || !views.has(p.i) ? "releases" : views.get(p.i), bar = el("div", "views"), body = el("div");
+    bar.setAttribute("role", "tablist"); body.setAttribute("role", "tabpanel"); body.id = "v" + p.i;
+    for (const [v, t] of [["releases", "Runs"], ["brief", "Brief" + (n.all ? ` ${n.done}/${n.all}` : "")], ["team", "Team and tools"]]) {
+      const b = el("button", "", t);
+      b.type = "button"; b.id = v + p.i; b.setAttribute("role", "tab"); b.setAttribute("aria-selected", v === view); b.setAttribute("aria-controls", body.id);
+      b.onclick = () => { views.set(p.i, v); if ($("q").value && v !== "releases") $("q").value = ""; render(); };
+      bar.append(b);
+    }
+    box.append(bar, body);
+    if (view === "brief") { body.append(brief(p)); continue; }
+    if (view === "team") { body.append(Object.keys(p.tooling).length ? team(p, data.stages) : el("p", "note", "The settings file needs fixing before this can be shown.")); continue; }
+    body.append(el("div", "grid names", el("span", "", rows.length < p.releases.length ? `${rows.length} of ${plural(p.releases.length, "commit")} match` : "Commits, newest first"),
       el("span", "stations", ...data.stages.map(s => {
-        const o = who_is((p.tooling[s] || {}).owner || ""), n = el("span", "", o ? face(o, "s") : "", s);
-        n.title = o ? `${o} looks after ${s}` : `Nobody looks after ${s} yet`;
+        const all = ((p.tooling[s] || {}).owners || []).map(who_is), o = all.join(" and "), n = el("span", "", all.length ? el("span", "faces", ...all.slice(0, 3).map(x => face(x, "s"))) : "", s);
+        n.title = o ? `${o} look${all.length === 1 ? "s" : ""} after ${s}` : `Nobody looks after ${s} yet`;
         return n;
       }))));
     rows.forEach(r => {
@@ -1989,15 +2075,15 @@ function render() {
       const show = on => { more.classList.toggle("on", on); more.inert = !on; row.setAttribute("aria-expanded", on); };
       show(open.has(key));
       row.onclick = () => { open.has(key) ? open.delete(key) : open.add(key); show(open.has(key)); };
-      box.append(el("div", "release", row, more));
+      body.append(el("div", "release", row, more));
     });
-    if (p.hidden) box.append(el("p", "note", `${p.hidden} older commits not shown, and not searched.`));
+    if (p.hidden) body.append(el("p", "note", `${p.hidden} older commits not shown, and not searched.`));
   }
   if (!shown.length) main.append(el("p", "empty", `Nothing here matches. This dashboard shows ${data.projects.map(p => p.name).join(", ")}. To see other projects, clear the filters or open it from the folder that holds them.`));
   const total = data.projects.length, on = q || g || who || st;
   const gs = new Set(shown.map(x => x.p.group).filter(Boolean)).size, bad = shown.filter(x => x.failed).length;
   $("clear").hidden = !on;
-  $("tabs").replaceChildren(...[["", "All"], ["live", "Live"], ["bad", "Needs attention"], ["idle", "Not run"]].map(([v, t]) => {
+  $("tabs").replaceChildren(...[["", "All"], ["on", "Online"], ["off", "Offline"], ["bad", "Needs attention"], ["idle", "Not run"]].map(([v, t]) => {
     const b = el("button", "", t, el("small", "", String(counts[v])));
     b.type = "button"; b.id = "tab-" + v; b.setAttribute("aria-pressed", st === v);
     b.onclick = () => { st = v; render(); };
@@ -2008,6 +2094,7 @@ function render() {
   if (focus && $(focus)) $(focus).focus();
 }
 let st = "";
+const views = new Map();
 function jump(data, state) {
   const box = $("jump"), sorted = [...data.projects].sort((a, b) => !a.group - !b.group || a.group.localeCompare(b.group) || a.i - b.i);
   const kids = [];
@@ -2015,8 +2102,8 @@ function jump(data, state) {
   for (const p of sorted) {
     if (p.group !== last) kids.push(el("p", "", p.group || "No group"));
     last = p.group;
-    const s = state(p), newest = p.releases[0], b = el("button", "", el("span", "dot " + (p.error ? "bad" : s.bad ? newest.tone : s.live ? "live" : newest && newest.tone === "good" ? "good" : "")), el("span", "", p.name));
-    b.type = "button"; b.title = s.bad ? "Needs attention" : s.live ? "Live" : "Nothing live";
+    const s = state(p), newest = p.releases[0], b = el("button", "", el("span", "dot " + (p.error || s.off ? "bad" : s.on ? "live" : s.bad ? newest.tone : s.live ? "good" : newest && newest.tone === "good" ? "good" : "")), el("span", "", p.name));
+    b.type = "button"; b.title = s.off ? "Offline" : s.on ? "Online" : s.bad ? "Needs attention" : s.live ? "Live" : "Nothing live";
     b.onclick = () => {
       if (page()) { location.hash = "#/"; }
       if (!$("p" + p.i)) { $("filters").reset(); st = ""; }
@@ -2219,6 +2306,10 @@ def project_view(path, logs, limit=25):
         return {"name": str(cfg.get("project")), "path": str(path), "tier": cfg.get("tier"),
                 "tooling": info, "group": group_of(cfg, path),
                 "people": {} if validate(cfg)[0] else cfg.get("people") or {},
+                "brief": read_brief(), "roles": {} if validate(cfg)[0] else cfg.get("roles") or {},
+                "site": "" if validate(cfg)[0] else site_of(cfg, {
+                    k: v for e in replay(read_ledger(live)).values()
+                    for k, v in e.get("outputs", {}).items()} if live else {}),
                 "signers": trusted_names(), "remote": str(cfg.get("sync") or ""),
                 "repo": commits[len("https://github.com/"):-len("/commit/")]
                 if commits.startswith("https://github.com/") else "",
@@ -2226,6 +2317,42 @@ def project_view(path, logs, limit=25):
     except Stage8Error as e:
         return {"name": path.name, "path": str(path), "error": str(e), "releases": [],
                 "group": group_of({}, path), "tooling": {}, "live": ""}
+
+
+def read_brief():
+    try:
+        return Path(BRIEF).read_text(errors="replace")[:20000]
+    except OSError:
+        return ""
+
+
+def site_of(cfg, outputs):
+    """The live address: named outright, or taken from the ping step of the live release."""
+    if cfg.get("site"):
+        return str(cfg["site"])
+    for step in steps_of(cfg, "monitor").values():
+        if isinstance(step, dict) and step.get("use") == "ping":
+            env = {f"S8_OUT_{k.upper()}": v for k, v in outputs.items()}
+            url = re.sub(r"\$\{(\w+)\}", lambda m: env.get(m[1], ""), step["url"])
+            return url if re.match(r"https?://[^\s/]", url) else ""
+    return ""
+
+
+def is_online(url):
+    """Ask a site for its page, the way a visitor would."""
+    start = time.monotonic()
+    try:
+        ask = urllib.request.Request(url, headers={"User-Agent": f"stage8/{__version__}"})
+        with urllib.request.urlopen(ask, timeout=10) as r:
+            r.read(1)
+        ok, note = True, ""
+    except urllib.error.HTTPError as e:
+        # Asking a visitor to sign in still means the site is up.
+        ok, note = e.code in (401, 403), f"it answers with error {e.code}"
+        e.close()
+    except (urllib.error.URLError, OSError, ValueError):
+        ok, note = False, "no answer from this computer"
+    return {"ok": ok, "note": "" if ok else note, "ms": round((time.monotonic() - start) * 1000)}
 
 
 def trusted_names():
@@ -2266,7 +2393,8 @@ class Board:
         self.projects, self.logs = projects, logs
         self.cache, self.lock = {}, threading.Lock()
         self.me = [git("config", k, check=False).stdout.strip() for k in ("user.email", "user.name")]
-        self.access, self.synced = {}, {}
+        self.access, self.synced, self.sites = {}, {}, {}
+        self.loaded = threading.Event()  # set once every project has been read
         self.folder = short(projects[0] if len(projects) == 1 else Path(START).resolve())
 
     def sync(self, path, remote):
@@ -2279,26 +2407,48 @@ class Board:
             now = {"at": was.get("at", ""), "problem": str(e)}
         self.synced[path] = {**now, "unsent": unsent(path)}
 
+    def check_sites(self):
+        """Ask every live site at once, and remember when each one last changed."""
+        urls = {v["site"] for _, v in list(self.cache.values()) if v.get("site")}
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            for url, now in zip(urls, pool.map(is_online, urls)):
+                was = self.sites.get(url, {})
+                at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+                self.sites[url] = {**now, "at": at,
+                                   "since": was["since"] if was.get("ok") == now["ok"] else at}
+
+    def watch_sites(self, every=60):
+        self.loaded.wait()
+        while True:
+            self.check_sites()
+            # A site added while the page is open shouldn't have to wait its turn.
+            until = time.monotonic() + every
+            while time.monotonic() < until and all(
+                    v.get("site") in self.sites for _, v in list(self.cache.values()) if v.get("site")):
+                time.sleep(2)
+
     def watch_records(self, every=30):
+        self.loaded.wait()
         while True:
             for path, (_, view) in list(self.cache.items()):
                 if view.get("remote"):
                     self.sync(path, view["remote"])
-            time.sleep(every if self.cache else 1)
+            time.sleep(every)
 
     def watch_access(self):
         """Ask GitHub now and every five minutes, without holding up the page."""
+        self.loaded.wait()
         while True:
             for repo in {v["repo"] for _, v in list(self.cache.values()) if v.get("repo")}:
                 self.access[repo] = github_roles(repo)
-            time.sleep(300 if self.access or self.cache else 1)
+            time.sleep(300)
 
     def fingerprint(self, path):
         os.chdir(path)
         run = current_run()
         config = Path(CONFIG)
         return (git("rev-parse", "HEAD", f"refs/notes/{NOTES}", check=False).stdout,
-                config.stat().st_mtime_ns if config.exists() else 0,
+                config.stat().st_mtime_ns if config.exists() else 0, read_brief(),
                 run and (run["sha"], run["stage"]))
 
     def data(self):
@@ -2314,8 +2464,10 @@ class Board:
                     views.append({"name": path.name, "path": str(path), "releases": [],
                                   "group": group_of({}, path), "tooling": {}, "live": "",
                                   "error": f"cannot read this folder: {e.strerror}"})
+            self.loaded.set()
             views = [{**v, "where": short(Path(v["path"])) if self.logs else "", "access": self.access.get(v.get("repo"), {}),
-                      "sync": self.synced.get(Path(v["path"]), {})} for v in views]
+                      "sync": self.synced.get(Path(v["path"]), {}),
+                      "online": self.sites.get(v.get("site")) or {}} for v in views]
             return {"projects": views, "stages": STAGES, "tool": __version__, "me": self.me if self.logs else [],
                     "folder": self.folder if self.logs else ""}
 
@@ -2364,7 +2516,7 @@ def serve(board, port):
     print(f"Dashboard: http://localhost:{server.server_port}\n"
           "Only this computer can open it. It updates by itself. Press Ctrl+C to close it.",
           flush=True)
-    for job in (board.watch_access, board.watch_records):
+    for job in (board.watch_access, board.watch_records, board.watch_sites):
         threading.Thread(target=job, daemon=True).start()
     try:
         server.serve_forever()
@@ -2419,12 +2571,13 @@ def set_top_level(cfg, key, value):
 def cmd_assign(a):
     """Set an owner by editing one line, so comments and layout in the file survive."""
     cfg = valid_config()
-    if not is_name(a.owner):
+    if not names_in(a.owner):
         raise Stage8Error("the owner must be a name")
+    who, a.owner = ", ".join(a.owner), a.owner[0] if len(a.owner) == 1 else a.owner
     text, want = Path(CONFIG).read_text(), json.dumps(a.owner, ensure_ascii=False)
     if a.stage == "all":
         set_top_level(cfg, "owner", a.owner)
-        print(f"{a.owner} now looks after every stage without its own owner: commit {CONFIG}")
+        print(f"{who} now looks after every stage without its own owner: commit {CONFIG}")
         return 0
     else:
         block = re.search(rf"(?m)^(  {a.stage}:)[ \t]*(\{{\}})?[ \t]*(#.*)?\n((?:[ \t]{{3,}}.*\n|[ \t]*\n)*)",
@@ -2445,31 +2598,92 @@ def cmd_assign(a):
         raise Stage8Error(f"could not edit {CONFIG} safely: add `owner: {want}` "
                           f"under {a.stage} yourself")
     Path(CONFIG).write_text(new)
-    print(f"{a.owner} now looks after {a.stage}: commit {CONFIG}")
+    print(f"{who} now looks after {a.stage}: commit {CONFIG}")
     return 0
 
 
-def cmd_person(a):
-    """Say which emails and usernames belong to one person."""
-    cfg = valid_config()
-    if not is_name(a.name) or not all(map(is_name, a.also)):
-        raise Stage8Error("names, emails and usernames can't be empty")
-    people = dict(cfg.get("people") or {})
-    people[a.name] = list(dict.fromkeys([*(people.get(a.name) or []), *a.also]))
-    cfg["people"] = people
-    if errors := validate(cfg)[0]:
-        raise Stage8Error("\n".join(errors))
-    block = "people:\n" + "".join(
+def set_block(cfg, key, value):
+    """Write one top-level mapping, leaving the rest of the file alone."""
+    block = f"{key}:\n" + "".join(
         f"  {json.dumps(n, ensure_ascii=False)}: {json.dumps(v, ensure_ascii=False)}\n"
-        for n, v in people.items())
+        for n, v in value.items())
     text = Path(CONFIG).read_text().rstrip("\n") + "\n"
-    new, n = re.subn(r"(?m)^people:.*\n((?:[ \t]+.*\n)*)", lambda m: block, text)
+    new, n = re.subn(rf"(?m)^{key}:.*\n((?:[ \t]+.*\n)*)", lambda m: block, text)
     if not n:
         new = text + "\n" + block
-    if n > 1 or yaml.load(new, StrictLoader) != cfg:
+    if n > 1 or yaml.load(new, StrictLoader) != {**cfg, key: value}:
         raise Stage8Error(f"could not edit {CONFIG} safely: add this yourself\n{block}")
     Path(CONFIG).write_text(new)
-    print(f"{a.name} is also {', '.join(people[a.name])}: commit {CONFIG}")
+
+
+def cmd_person(a):
+    """Say who someone is: their role, and which emails and usernames are theirs."""
+    cfg = valid_config()
+    if not is_name(a.name) or not all(map(is_name, a.also)) or (a.role and not is_name(a.role)):
+        raise Stage8Error("names, roles, emails and usernames can't be empty")
+    if not a.also and not a.role:
+        raise Stage8Error("say something about them: a --role, or their emails and usernames")
+    people, roles = dict(cfg.get("people") or {}), dict(cfg.get("roles") or {})
+    if a.also:
+        people[a.name] = list(dict.fromkeys([*(people.get(a.name) or []), *a.also]))
+    if a.role:
+        roles[a.name] = a.role
+    new = {**cfg, **({"people": people} if people else {}), **({"roles": roles} if roles else {})}
+    if errors := validate(new)[0]:
+        raise Stage8Error("\n".join(errors))
+    if a.also:
+        set_block(cfg, "people", people)
+        cfg["people"] = people
+        print(f"{a.name} is also {', '.join(people[a.name])}")
+    if a.role:
+        set_block(cfg, "roles", roles)
+        print(f"{a.name} is {a.role}")
+    print(f"commit {CONFIG}")
+    return 0
+
+
+def cmd_site(a):
+    cfg = valid_config()
+    if errors := validate({**cfg, "site": a.url})[0]:
+        raise Stage8Error("\n".join(errors))
+    set_top_level(cfg, "site", a.url)
+    print(f"the dashboard will check {a.url} every minute: commit {CONFIG}")
+    return 0
+
+
+TEMPLATE = """\
+What this project is, who it is for, and the problem it solves. Two or three sentences.
+
+## Goals
+
+- What success looks like
+
+## Requirements
+
+Tick these off as they are done. Put a ticket number in one, like SHOP-101, and the dashboard
+shows how far it has got.
+
+- [ ] The first thing it must do
+- [ ] The next thing
+
+## Not included
+
+- What this project won't do
+
+## Links
+
+- [Designs](https://example.com)
+"""
+
+
+def cmd_brief(a):
+    path = Path(BRIEF)
+    if path.exists():
+        print(f"{BRIEF} is already there: edit it, then commit it")
+        return 0
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(TEMPLATE)
+    print(f"wrote {BRIEF}: fill it in and commit it, and everyone will see it on the dashboard")
     return 0
 
 
@@ -2646,12 +2860,18 @@ def main(argv=None):
     c.set_defaults(fn=cmd_tools)
     c = sub.add_parser("assign", help="say who looks after a stage")
     c.add_argument("stage", choices=STAGES + ["all"])
-    c.add_argument("owner", help="a person or team")
+    c.add_argument("owner", nargs="+", help="a person or team, or several")
     c.set_defaults(fn=cmd_assign)
-    c = sub.add_parser("person", help="say which emails and usernames are the same person")
+    c = sub.add_parser("person", help="give someone a role, or join up their emails and usernames")
     c.add_argument("name")
-    c.add_argument("also", nargs="+", help="their emails and GitHub username")
+    c.add_argument("also", nargs="*", help="their emails and GitHub username")
+    c.add_argument("--role", help="what they do, like \"Product manager\"")
     c.set_defaults(fn=cmd_person)
+    c = sub.add_parser("brief", help="write down what the project is for and what it must do")
+    c.set_defaults(fn=cmd_brief)
+    c = sub.add_parser("site", help="set the live address, so the dashboard can say if it is online")
+    c.add_argument("url")
+    c.set_defaults(fn=cmd_site)
     c = sub.add_parser("dashboard", help="see your projects and releases in a browser")
     c.add_argument("folders", nargs="*", help="projects to show (default: this one, or every "
                                               "project in this folder)")

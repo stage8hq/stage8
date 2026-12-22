@@ -839,6 +839,66 @@ class Dashboard(Base):
             gh.write_text("#!/bin/sh\nexit 1\n")
             self.assertIn("did not share", stage8.github_roles("acme/shop")["problem"])
 
+    def test_brief_roles_and_shared_stages(self):
+        self.write("a.py", "")
+        self.s8("init")
+        self.s8("brief")
+        self.assertIn("## Requirements", (self.repo / ".stage8/brief.md").read_text())
+        self.write(".stage8/brief.md", "Sells things.\n\n- [x] SHOP-1 </script>\n")
+        self.assertIn("already there", self.s8("brief"))
+        self.s8("assign", "deploy", "Priya", "Sam")
+        self.s8("person", "Priya", "--role", "Platform: lead")
+        self.s8("person", "Priya", "priya@example.com", "--role", "Head of platform")
+        self.assertIn("say something", self.s8("person", "Priya", code=2))
+        self.assertIn("'site' must be", self.s8("site", "javascript:alert(1)", code=2))
+        self.s8("site", "https://shop.example")
+        self.assertIn("Priya, Sam", self.s8("tools"))
+        self.commit()
+        p, = self.snapshot()
+        self.assertEqual(p["tooling"]["deploy"]["owners"], ["Priya", "Sam"])
+        self.assertEqual((p["roles"], p["people"]), ({"Priya": "Head of platform"},
+                                                     {"Priya": ["priya@example.com"]}))
+        self.assertEqual((p["site"], p["online"]), ("https://shop.example", {}))
+        self.assertIn("SHOP-1", p["brief"])
+
+    def test_online_check(self):
+        class H(http.server.BaseHTTPRequestHandler):
+            code = 200
+
+            def do_GET(self):
+                self.send_response(H.code)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        url = f"http://127.0.0.1:{srv.server_port}"
+        for code, ok in ((200, True), (401, True), (404, False), (500, False)):
+            H.code = code
+            self.assertEqual(stage8.is_online(url)["ok"], ok, code)
+        self.assertEqual(stage8.is_online("http://127.0.0.1:9")["note"],
+                         "no answer from this computer")
+        board = stage8.Board([], logs=True)
+        board.cache = {"a": (0, {"site": url})}
+        board.check_sites()
+        since = board.sites[url]["since"]
+        time.sleep(1.1)
+        board.check_sites()
+        self.assertEqual(board.sites[url]["since"], since)   # still down since the same moment
+        H.code = 200
+        board.check_sites()
+        self.assertNotEqual(board.sites[url]["since"], since)
+
+    def test_site_comes_from_the_live_release(self):
+        ping = {"use": "ping", "url": "https://${S8_OUT_HOST}/x"}
+        cfg = {"stages": {"monitor": {"ping": ping}}}
+        self.assertEqual(stage8.site_of(cfg, {"host": "a.example"}), "https://a.example/x")
+        self.assertEqual(stage8.site_of(cfg, {}), "")
+        self.assertEqual(stage8.site_of({**cfg, "site": "https://b.example"}, {}), "https://b.example")
+
     def test_groups_come_from_folders_or_the_config(self):
         for path, extra in (("solo", ""), ("shop/web", ""), ("shop/api", ""),
                             ("other", "group: Shop team\n"), ("shop/node_modules", "")):

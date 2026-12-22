@@ -156,8 +156,9 @@ one, or in the folder that holds your projects to see them all. A folder of proj
 one is shown as a group. To group projects kept elsewhere, add `group: My product` to each
 `stage8.yaml`. You can filter by group, person and status, or search. Searching for a ticket finds
 one feature across every project. It shows how far each commit got,
-what is live, and why anything failed. It follows runs as they happen. It shows what stage8
-recorded, so it won't notice a site going down after the last check.
+what is live, and why anything failed. It follows runs as they happen. Give it your live
+address with `stage8 site https://example.com` and it also checks once a minute whether the site is
+online. The check is made from your computer, and only while the dashboard is open.
 
 `stage8 dashboard -o board.html` writes a snapshot to share. Snapshots leave out logs and folder
 names, but include people's names, email addresses and commit messages.
@@ -167,11 +168,18 @@ names, but include people's names, email addresses and commit messages.
 ```sh
 stage8 tools                      # which tool each stage uses, and who looks after it
 stage8 assign all "Amira"         # default owner for the project
-stage8 assign deploy "Platform"   # one stage; a person or a team
+stage8 assign deploy "Priya" "Sam"  # one stage; people or teams
+stage8 person "Priya" --role "Head of platform"
 ```
 
 The dashboard shows the same, and names the tools behind past releases too. Tool names are worked
 out from your commands. If one is missing, name it: `sast: {run: ./scan.sh, tool: Our scanner}`.
+
+### The brief
+
+`stage8 brief` creates `.stage8/brief.md`: what the project is for, its goals, and its requirements.
+It is kept with the code and shown on the dashboard. Tick requirements off as `- [x]`. If one names a
+ticket, the dashboard shows how far that ticket has got.
 
 ### People
 
@@ -245,6 +253,10 @@ compatible tool. It is a draft, and will change with what early users find.
     python3 -m unittest discover tests
 
 ## Changes
+
+**0.11.1** renames the Releases tab to Runs, since it also lists commits that never shipped.
+
+**0.11.0** adds online checks, project briefs, roles, and more than one person on a stage.
 
 **0.10.0** redesigns the dashboard: a sidebar, light and dark modes, and who looks after each stage
 above its column.

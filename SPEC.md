@@ -34,7 +34,7 @@ that tier requires. Tiers are cumulative.
 - When both are present, `canary` MUST run before `push`. Other required steps run in table order.
 - `rollback` MUST run only when `deploy`, `operate` or `monitor` fails after a deployment began.
 - A tool MUST check that required steps are present before it runs anything.
-- A project MAY name the `group` it belongs to. It and each stage MAY name an `owner`, and a step MAY name its `tool` and a web `link`.
+- A project MAY name the `group` it belongs to. It and each stage MAY name an `owner`, or a list of them, and a step MAY name its `tool` and a web `link`.
   These are descriptive. None affects whether a stage passes. A stage's own owner takes precedence over the project's.
 - This document defines step names, not quality. Passing `load` means a step named `load` passed.
 
