@@ -256,6 +256,8 @@ compatible tool. It is a draft, and will change with what early users find.
 
 ## Changes
 
+**0.12.1** shows each person's role beside their name.
+
 **0.12.0** shows where each stage of a run was done, and records which machine ran it.
 
 **0.11.1** renames the Releases tab to Runs, since it also lists commits that never shipped.

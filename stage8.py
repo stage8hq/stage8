@@ -29,7 +29,7 @@ from pathlib import Path
 
 import yaml
 
-__version__ = "0.12.0"
+__version__ = "0.12.1"
 RECORD_VERSION = 1
 
 CONFIG = "stage8.yaml"
@@ -1681,7 +1681,9 @@ pre{grid-column:1/-1;margin:8px 0;padding:14px;border-radius:8px;background:var(
 .views :focus-visible{outline-offset:-2px}
 .pill.on{background:var(--oktint);color:var(--ok)}.pill.offline{background:var(--badtint);color:var(--bad)}
 .people{display:grid;gap:8px}.people>span{display:flex;gap:10px;align-items:center}
-.people small{display:block;color:var(--soft)}
+.does{color:var(--soft);margin-left:8px}
+.does::before{content:"";display:inline-block;width:1px;height:.8em;background:var(--off);margin-right:8px;vertical-align:-.05em}
+h2+.does{margin-left:0}
 .brief{max-width:74ch;padding-bottom:12px}.brief h3{margin:22px 0 6px}.brief p{margin:0 0 10px}
 .brief ul{margin:0 0 10px;padding-left:22px}.brief li{margin:4px 0}
 .brief .todo{list-style:none;padding:0}.brief .todo li{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--rule);margin:0}
@@ -1821,11 +1823,18 @@ function team(p, stages) {
     for (const n of x.waived) checks.append(el("div", "", n + " (skipped with a reason)"));
     if (!checks.children.length) checks.append("Nothing needed");
     if (!tools.children.length) tools.append(x.steps.length ? "Own script" : "None");
-    rows.append(el("tr", "", el("th", "", s), el("td", "", x.owners.length ? el("div", "people", ...x.owners.map(o => { const n = who_is(o), t = title(p, n); return el("span", "", face(n, "s"), el("span", "", person(n), t ? el("small", "", t) : "")); })) : el("span", "nobody", "Nobody assigned")), tools, checks));
+    rows.append(el("tr", "", el("th", "", s), el("td", "", x.owners.length ? el("div", "people", ...x.owners.map(o => { const n = who_is(o); return el("span", "", face(n, "s"), named(p, n)); })) : el("span", "nobody", "Nobody assigned")), tools, checks));
   }
   return el("div", "wide", el("table", "", el("thead", "", el("tr", "", ...["Stage", "Looked after by", "Tools", "Checks"].map(h => el("th", "", h)))), rows));
 }
 const title = (p, n) => (Object.entries(p.roles_by || {}).find(([k]) => who_is(k) === n) || [])[1] || "";
+// A person's name with what they do beside it.
+const does = t => t ? el("span", "does", t) : "";
+const named = (p, x) => el("span", "named", person(x), does(title(p, who_is(x))));
+// The same inside a sentence, where brackets read better.
+const said = (p, x) => { const t = title(p, who_is(x)); return el("span", "", person(x), t ? ` (${t})` : ""); };
+const listed = (p, xs) => el("span", "", ...xs.flatMap((x, i) => i ? [i === xs.length - 1 ? " and " : ", ", said(p, x)] : [said(p, x)]));
+const all = (p, xs) => el("span", "", ...xs.flatMap((x, i) => i ? [", ", named(p, x)] : [named(p, x)]));
 
 // A small, safe part of Markdown: headings, lists, ticks, bold, code and links.
 function inline(text) {
@@ -1871,11 +1880,11 @@ function brief(p) {
   return box;
 }
 
-function details(r, stages) {
+function details(r, stages, p) {
   const facts = el("dl"), runners = [...new Set(stages.map(s => (r.stages[s] || {}).ran_by).filter(Boolean))];
   for (const [k, v, url] of [["Why", r.intent || (r.ticket ? "" : "No plan recorded")], ["Ticket", r.ticket, r.ticket_link],
-      ["Author", person(r.author)], ["Reviewed by", r.reviewed_by || "No review recorded"],
-      ["Run by", runners.join(", ")], ["Version", r.version], ["Record", r.record], ["Commit", r.sha, r.commit_link]])
+      ["Author", named(p, r.author)], ["Reviewed by", r.reviewed_by ? all(p, r.reviewed_by.split(", ")) : "No review recorded"],
+      ["Run by", runners.length ? all(p, runners) : ""], ["Version", r.version], ["Record", r.record], ["Commit", r.sha, r.commit_link]])
     if (v) facts.append(el("dt", "", k), el("dd", "", typeof v === "string" ? link(v, url) : v));
   const list = el("ul", "steps");
   for (const s of stages) {
@@ -1883,8 +1892,8 @@ function details(r, stages) {
     if (!stage) continue;
     if (!stage.steps.length) list.append(el("li", "", el("span", "stage", s), el("span", "", stage.error || WORDS[stage.status] || "")));
     const on = stage.ran_on || {}, ref = stage.ref || {}, bits = [];
-    if (stage.owner) bits.push(`Looked after by ${stage.owner}`);
-    if (runners.length > 1 && stage.ran_by) bits.push(`run by ${stage.ran_by}`);
+    if (stage.owner) bits.push(el("span", "", "Looked after by ", listed(p, stage.owner.split(", "))));
+    if (runners.length > 1 && stage.ran_by) bits.push(el("span", "", "run by ", said(p, stage.ran_by)));
     if (on.name) bits.push(el("span", "", "ran on ", link(on.name, on.url)));
     const who = bits.length;
     if (who && stage.steps.length) list.append(el("li", "", el("b", "", s), el("span", "stage", ...bits.flatMap((b, i) => i ? [", ", b] : [b])), ref.url ? link(ref.text, ref.url) : ""));
@@ -1948,7 +1957,7 @@ function peoplePage(main, people) {
   const list = el("ul", "person");
   for (const [n, ps] of people) {
     const groups = new Set(ps.map(p => p.group).filter(Boolean)).size;
-    list.append(el("li", "", face(n), el("span", "main", person(n), n === latest.you ? ", you" : "", ...[...new Set(ps.map(p => p.roles.get(n).title).filter(Boolean))].map(t => el("small", "aside", "  " + t))),
+    list.append(el("li", "", face(n), el("span", "main", person(n), n === latest.you ? ", you" : "", ...[...new Set(ps.map(p => p.roles.get(n).title).filter(Boolean))].map(does)),
       el("span", "aside", plural(ps.length, "project") + (groups ? ` in ${plural(groups, "group")}` : ""))));
   }
   main.append(el("section", "project", el("p", "note", "Everyone who owns, changed, reviewed, ran or can access a project here."), list));
@@ -1958,7 +1967,7 @@ function profile(main, n, ps) {
   const groups = [...new Set(ps.map(p => p.group).filter(Boolean))], sum = k => ps.reduce((t, p) => t + p.roles.get(n)[k], 0);
   const stages = ps.reduce((t, p) => t + p.roles.get(n).owns.length, 0);
   const ids = Object.keys(known).filter(k => known[k] === n && k !== n.toLowerCase());
-  const head = el("div", "head", face(n), el("h2", "", n), ...[...new Set(ps.map(p => p.roles.get(n).title).filter(Boolean))].map(t => el("p", "", t)), n === latest.you ? el("span", "pill good", "You") : "", ids.length ? el("p", "", "Also " + ids.join(", ")) : "",
+  const head = el("div", "head", face(n), el("h2", "", n), ...[...new Set(ps.map(p => p.roles.get(n).title).filter(Boolean))].map(does), n === latest.you ? el("span", "pill good", "You") : "", ids.length ? el("p", "", "Also " + ids.join(", ")) : "",
     el("p", "live", `Part of ${plural(ps.length, "project")}${groups.length ? ` in ${plural(groups.length, "group")}` : ""}. Looks after ${plural(stages, "stage")}, wrote ${plural(sum("wrote"), "commit")}, reviewed ${sum("reviewed")} and ran ${sum("ran")}.`));
   const rows = el("tbody");
   for (const p of ps) {
@@ -2098,14 +2107,15 @@ function render() {
     body.append(el("div", "grid names", el("span", "", rows.length < p.releases.length ? `${rows.length} of ${plural(p.releases.length, "commit")} match` : "Commits, newest first"),
       el("span", "stations", ...data.stages.map(s => {
         const all = ((p.tooling[s] || {}).owners || []).map(who_is), o = all.join(" and "), n = el("span", "", all.length ? el("span", "faces", ...all.slice(0, 3).map(x => face(x, "s"))) : "", s);
-        n.title = o ? `${o} look${all.length === 1 ? "s" : ""} after ${s}` : `Nobody looks after ${s} yet`;
+        const full = all.map(x => title(p, x) ? `${x} (${title(p, x)})` : x).join(" and ");
+        n.title = o ? `${full} look${all.length === 1 ? "s" : ""} after ${s}` : `Nobody looks after ${s} yet`;
         return n;
       }))));
     rows.forEach(r => {
       const key = p.i + r.sha, id = "r" + key;
       const head = el("button", "what", face(who_is(r.author)), el("span", "", el("b", "", r.change),
-        el("span", "sub", el("span", "pill " + r.tone, r.result), r.ticket ? el("span", "", `Ticket ${r.ticket}`) : "", time(r.at)))), row = el("div", "row grid", head, track(r, data.stages));
-      const more = el("div", "fold", el("div", "", details(r, data.stages)));
+        el("span", "sub", el("span", "pill " + r.tone, r.result), el("span", "", who_is(r.author), does(title(p, who_is(r.author)))), r.ticket && !r.stages.plan ? el("span", "", `Ticket ${r.ticket}`) : "", time(r.at)))), row = el("div", "row grid", head, track(r, data.stages));
+      const more = el("div", "fold", el("div", "", details(r, data.stages, p)));
       head.id = id; head.type = "button"; more.id = id + "d";
       head.setAttribute("aria-controls", more.id);
       const show = on => { more.classList.toggle("on", on); more.inert = !on; head.setAttribute("aria-expanded", on); };
