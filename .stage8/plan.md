@@ -1,6 +1,6 @@
 ---
 intent: Show who looks after each stage
-anchor: 26cd83098147fd0418aa7ea794826f84b17b7307
+anchor: 01a08e08d6cf7beef8cb6ffa4be896c230555279
 created: '2026-12-22'
 ---
 
