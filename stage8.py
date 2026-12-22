@@ -29,7 +29,7 @@ from pathlib import Path
 
 import yaml
 
-__version__ = "0.12.1"
+__version__ = "0.13.0"
 RECORD_VERSION = 1
 
 CONFIG = "stage8.yaml"
@@ -360,6 +360,18 @@ def commit_base():
         return ""
     middle = {"github.com": "commit", "gitlab.com": "-/commit", "bitbucket.org": "commits"}[m[1]]
     return f"https://{m[1]}/{m[2]}/{middle}/"
+
+
+def repository():
+    """The repository's own name, and its page if it is on a host we know."""
+    remote = git("remote", "get-url", "origin", check=False).stdout.strip()
+    base = commit_base()
+    if base:
+        url = re.sub(r"/(-/)?commits?/$", "", base)
+        return {"name": url.split("/", 3)[3], "url": url}
+    # Somewhere else: show the last two parts, and never anything that could be a password.
+    m = re.search(r"([\w.-]+/[\w.-]+?)(?:\.git)?/?$", re.sub(r"//[^/@]*@", "//", remote))
+    return {"name": m[1] if m else "", "url": ""}
 
 
 def tools_in(step, scripts):
@@ -1595,7 +1607,10 @@ h1,h2,h3{letter-spacing:-.015em;line-height:1.2}
 .side nav a:hover,.jump button:hover{background:var(--page)}
 .side nav a[aria-current]{background:var(--tint);color:var(--line);font-weight:600}
 .jump{overflow-y:auto;flex:1;min-height:0;margin:0 -4px;padding:0 4px}
-.jump p{margin:14px 10px 4px;color:var(--soft);font-size:13px}.jump p:first-child{margin-top:0}
+.folder{width:17px;height:17px;flex:none;fill:none;stroke:var(--soft);stroke-width:1.6;stroke-linejoin:round}
+.group .folder{align-self:center;width:20px;height:20px}
+.jump .fold-er{font-weight:600}.jump .fold-er small{margin-left:auto;color:var(--soft);font-weight:400}
+.jump .fold-er[aria-expanded=false] .folder{fill:var(--off)}.jump .in{padding-left:30px}
 .jump button{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;text-align:left;padding:6px 10px;border-radius:8px;cursor:pointer}
 .jump button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--off)}
@@ -1609,7 +1624,7 @@ h1,h2,h3{letter-spacing:-.015em;line-height:1.2}
 .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:22px}
 .filters[hidden],.key[hidden]{display:none}
 .filters input,.filters select,.filters #clear{height:40px;border:1px solid var(--rule);background:var(--sheet);border-radius:10px;padding:0 12px;box-shadow:var(--shade)}
-.filters input{flex:1 1 180px;min-width:0}.filters select{max-width:150px}
+.filters input{flex:1 1 140px;min-width:0}.filters select{max-width:128px}
 .filters #clear{color:var(--line);font-weight:600;cursor:pointer}
 .tabs{display:flex;background:var(--rule);border-radius:10px;padding:3px;max-width:100%;overflow-x:auto}
 .tabs button{border:0;background:none;border-radius:8px;height:34px;padding:0 10px;color:var(--soft);cursor:pointer;white-space:nowrap}
@@ -1625,7 +1640,8 @@ h1,h2,h3{letter-spacing:-.015em;line-height:1.2}
 .head p{margin:0;color:var(--soft);overflow-wrap:anywhere}
 .head p.live{flex-basis:100%;color:var(--ink);display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
 .head .meta{flex-basis:100%;font-size:13.5px}
-.head p.down{color:var(--bad)}.head .warn{color:var(--back)}.head .role{flex-basis:100%;color:var(--ink)}
+.head p.down{color:var(--bad)}.head .repo{flex-basis:100%;margin-top:-6px;font-size:14px}.head .repo a{color:var(--soft);text-decoration-color:var(--off)}.head .repo a:hover{color:var(--line)}
+.head .warn{color:var(--back)}.head .role{flex-basis:100%;color:var(--ink)}
 .pill{display:inline-block;border-radius:99px;padding:2px 10px;font-size:13px;font-weight:600;background:var(--page);color:var(--soft);white-space:nowrap}
 .pill.live{background:var(--oktint);color:var(--ok)}.pill.good,.pill.busy{background:var(--tint);color:var(--line)}
 .pill.bad{background:var(--badtint);color:var(--bad)}.pill.back{background:var(--backtint);color:var(--back)}
@@ -1679,6 +1695,7 @@ pre{grid-column:1/-1;margin:8px 0;padding:14px;border-radius:8px;background:var(
 .views button:hover{color:var(--ink)}
 .views button[aria-selected=true]{color:var(--ink);font-weight:600;border-color:var(--line)}
 .views :focus-visible{outline-offset:-2px}
+.pill.tier{background:var(--tint);color:var(--line)}
 .pill.on{background:var(--oktint);color:var(--ok)}.pill.offline{background:var(--badtint);color:var(--bad)}
 .people{display:grid;gap:8px}.people>span{display:flex;gap:10px;align-items:center}
 .does{color:var(--soft);margin-left:8px}
@@ -1705,6 +1722,7 @@ small{font-size:13px}.wide small{display:block;font-weight:400;color:var(--soft)
 .person li:last-child{border-bottom:0}
 .person .main{flex:1 1 260px;overflow-wrap:anywhere}.person .aside{color:var(--soft)}
 .project h3{font-size:17px;margin:28px 0 8px}
+.needs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .note{color:var(--soft);padding:4px 0 12px;margin:8px 0}
 .key{display:flex;flex-wrap:wrap;gap:6px 22px;color:var(--soft);font-size:13.5px;padding:0 2px}
 .key>span{display:inline-flex;align-items:center;gap:8px}.key .stop{width:22px}.key .stop::before{display:none}
@@ -1727,9 +1745,10 @@ if (!document.documentElement.dataset.theme) document.documentElement.dataset.th
 <div class="body">
 <header class="top"><h1 id="title">Projects</h1><p id="sum" role="status"></p></header>
 <form class="filters" id="filters" role="search">
-<label class="hide" for="q">Search</label><input id="q" type="search" placeholder="Search projects, commits, tickets or tools" autocomplete="off">
+<label class="hide" for="q">Search</label><input id="q" type="search" placeholder="Search" title="Projects, commits, tickets or tools" autocomplete="off">
 <div class="tabs" id="tabs" role="group" aria-label="Status"></div>
 <label class="hide" for="g">Group</label><select id="g"></select>
+<label class="hide" for="tier">Tier</label><select id="tier"></select>
 <label class="hide" for="who">Person</label><select id="who"></select>
 <button type="reset" id="clear" hidden>Clear filters</button>
 </form>
@@ -1807,6 +1826,14 @@ function track(r, stages) {
   return t;
 }
 
+function climb(p) {
+  if (!p.earned) return el("p", "note", `This project earns a tier when a run finishes all eight stages. It is set up for tier ${p.tier}.`);
+  const now = `The latest finished run met tier ${p.earned}, ${TIERS[p.earned].toLowerCase()}.`;
+  if (p.earned === 3) return el("p", "note", now);
+  const box = el("div", "note", now + " " + (p.tier > p.earned ? `It is now set up for tier ${p.tier}, but no run has finished at that level yet. ` : "") + `To reach tier ${p.earned + 1}, ${TIERS[p.earned + 1].toLowerCase()}, a run also needs:`);
+  box.append(el("span", "needs", ...p.lacks.map(x => el("span", "pill", x))));
+  return box;
+}
 function team(p, stages) {
   const rows = el("tbody");
   for (const s of stages) {
@@ -1829,6 +1856,7 @@ function team(p, stages) {
 }
 const title = (p, n) => (Object.entries(p.roles_by || {}).find(([k]) => who_is(k) === n) || [])[1] || "";
 // A person's name with what they do beside it.
+const TIERS = {1: "Startup", 2: "Growing team", 3: "Enterprise"};
 const does = t => t ? el("span", "does", t) : "";
 const named = (p, x) => el("span", "named", person(x), does(title(p, who_is(x))));
 // The same inside a sentence, where brackets read better.
@@ -1950,6 +1978,12 @@ function roles(p) {
   return out;
 }
 const person = x => { const n = who_is(x), a = el("a", "", n); a.href = "#/person/" + encodeURIComponent(n); return a; };
+// What the runs show, not what the settings file claims.
+function badge(p) {
+  const b = el("span", "pill" + (p.earned ? " tier" : ""), p.earned ? `Tier ${p.earned}: ${TIERS[p.earned]}` : "No tier yet");
+  b.title = p.earned ? `The latest finished run did everything tier ${p.earned} needs` : "A project earns its tier from its first finished run";
+  return b;
+}
 const page = () => { try { return decodeURIComponent(location.hash.slice(2)); } catch { return ""; } };
 
 const GITHUB = {admin: "Everything, including settings and access", maintain: "Change code and most settings", write: "Change code", triage: "Manage issues only", read: "Look, but not change"};
@@ -1976,8 +2010,8 @@ function profile(main, n, ps) {
     const git = el("td");
     if (x.github) git.append(link(x.github[0].toUpperCase() + x.github.slice(1), p.repo && `https://github.com/${p.repo}/settings/access`), el("small", "", GITHUB[x.github] || "A custom role"));
     else git.append(!p.repo ? "Not on GitHub" : a.roles ? "None found" : a.problem ? "Not known" : latest.updates ? "Checking" : "Not in snapshots", el("small", "", a.problem || ""));
-    const sign = el("td", "", x.signs ? "Yes" : "No", el("small", "", p.tier === 3 ? "Required at tier 3" : "Not required at this tier"));
-    rows.append(el("tr", "", el("th", "", go, el("small", "", [p.group, p.tier && `tier ${p.tier}`].filter(Boolean).join(", "))),
+    const sign = el("td", "", x.signs ? "Yes" : "No", el("small", "", p.tier === 3 || p.earned === 3 ? "Required at tier 3" : "Not required at this tier"));
+    rows.append(el("tr", "", el("th", "", go, el("small", "", [p.source && p.source.name, p.earned && `tier ${p.earned}`].filter(Boolean).join(", "))),
       el("td", "", x.owns.length === 8 ? "Every stage" : x.owns.join(", ") || "None"), git, sign));
   }
   const did = [];
@@ -2025,7 +2059,10 @@ function draw(data) {
   const named = [...groups].filter(([g]) => g).sort((a, b) => a[0].localeCompare(b[0]));
   $("g").hidden = !named.length;
   $("folder").replaceChildren(...(data.folder ? ["Showing ", el("b", "", data.folder)] : []));
-  options($("g"), "Every group", [...named.map(([g, n]) => ["g:" + g, `${g} (${n})`]), ...(groups.has("") && named.length ? [["none", `No group (${groups.get("")})`]] : [])]);
+  options($("g"), "Every group", [...named.map(([g, n]) => ["g:" + g, `${g} (${n})`]), ...(groups.has("") && named.length ? [["none", `Not in a folder (${groups.get("")})`]] : [])]);
+  const tiers = [1, 2, 3, 0].filter(t => data.projects.some(p => (p.earned || 0) === t));
+  $("tier").hidden = tiers.length < 2;
+  options($("tier"), "Any tier", tiers.map(t => ["t" + t, t ? `Tier ${t}: ${TIERS[t]}` : "No tier yet"]));
   options($("who"), "Anyone", [...people].sort((a, b) => (b[0] === data.you) - (a[0] === data.you) || a[0].localeCompare(b[0]))
     .map(([w, n]) => ["p:" + w, `${w}${w === data.you ? ", you" : ""} (${n})`]));
   render();
@@ -2033,7 +2070,7 @@ function draw(data) {
 
 function render() {
   const data = latest, main = $("main"), focus = document.activeElement && document.activeElement.id;
-  const q = $("q").value.trim().toLowerCase(), g = $("g").value, who = $("who").value.slice(2);
+  const q = $("q").value.trim().toLowerCase(), g = $("g").value, who = $("who").value.slice(2), tier = $("tier").value;
   const state = p => { const n = p.releases[0]; return {live: p.releases.some(r => r.sha === p.live), on: p.online.ok === true, off: p.online.ok === false, bad: !!p.error || !!n && ["bad", "back"].includes(n.tone), idle: !!n && n.tone === "idle"}; };
   const at = page(), one = at.startsWith("person/");
   $("filters").hidden = $("key").hidden = one || at === "people";
@@ -2056,10 +2093,11 @@ function render() {
     const now = state(p), failed = now.bad;
     if (g && g !== (p.group ? "g:" + p.group : "none")) continue;
     if (who && !p.roles.has(who)) continue;
+    if (tier && tier !== "t" + (p.earned || 0)) continue;
     let rows = p.releases;
-    if (q && !has(p.name, p.group, p.brief, ...Object.values(p.tooling).flatMap(x => x.steps.flatMap(t => t.tools))))
+    if (q && !has(p.name, p.group, p.brief, (p.source || {}).name || "", ...Object.values(p.tooling).flatMap(x => x.steps.flatMap(t => t.tools))))
       rows = rows.filter(r => has(r.change, r.ticket, r.intent, r.version, r.sha));
-    if (q && !rows.length && !has(p.name, p.group, p.brief)) continue;
+    if (q && !rows.length && !has(p.name, p.group, p.brief, (p.source || {}).name || "")) continue;
     for (const k in counts) if (k === "" || now[k]) counts[k]++;
     if (st && !now[st]) continue;
     shown.push({p, rows, live, failed});
@@ -2070,12 +2108,13 @@ function render() {
   for (const {p, rows, live} of shown) {
     if (p.group !== last && data.projects.some(x => x.group)) {
       const all = shown.filter(x => x.p.group === p.group).map(x => state(x.p)), up = all.filter(x => x.on).length, down = all.filter(x => x.off).length;
-      main.append(el("h2", "group", p.group || "No group", el("span", "", plural(all.length, "project")),
+      main.append(el("h2", "group", folder(), p.group || "Not in a folder", el("span", "", plural(all.length, "project")),
         up ? el("span", "pill on", `${up} online`) : "", down ? el("span", "pill offline", `${down} offline`) : ""));
     }
     last = p.group;
-    const head = el("div", "head", el("h2", "", p.name), p.tier ? el("span", "pill", `Tier ${p.tier}`) : "",
+    const head = el("div", "head", el("h2", "", p.name), p.error ? "" : badge(p),
       p.online.ok === true ? el("span", "pill on", "Online") : p.online.ok === false ? el("span", "pill offline", "Offline") : "");
+    if (p.source) head.append(el("p", "repo", p.source.name ? link(p.source.name, p.source.url) : "Not in an online repository yet"));
     if (!p.error) head.append(live
       ? el("p", "live", el("span", "pill live", "Live"), el("b", "", [live.version, live.change].filter(Boolean).join(", ")), time(live.deployed_at))
       : el("p", "", "Nothing is live yet"));
@@ -2103,7 +2142,7 @@ function render() {
     }
     box.append(bar, body);
     if (view === "brief") { body.append(brief(p)); continue; }
-    if (view === "team") { body.append(Object.keys(p.tooling).length ? team(p, data.stages) : el("p", "note", "The settings file needs fixing before this can be shown.")); continue; }
+    if (view === "team") { body.append(climb(p), Object.keys(p.tooling).length ? team(p, data.stages) : el("p", "note", "The settings file needs fixing before this can be shown.")); continue; }
     body.append(el("div", "grid names", el("span", "", rows.length < p.releases.length ? `${rows.length} of ${plural(p.releases.length, "commit")} match` : "Commits, newest first"),
       el("span", "stations", ...data.stages.map(s => {
         const all = ((p.tooling[s] || {}).owners || []).map(who_is), o = all.join(" and "), n = el("span", "", all.length ? el("span", "faces", ...all.slice(0, 3).map(x => face(x, "s"))) : "", s);
@@ -2114,7 +2153,7 @@ function render() {
     rows.forEach(r => {
       const key = p.i + r.sha, id = "r" + key;
       const head = el("button", "what", face(who_is(r.author)), el("span", "", el("b", "", r.change),
-        el("span", "sub", el("span", "pill " + r.tone, r.result), el("span", "", who_is(r.author), does(title(p, who_is(r.author)))), r.ticket && !r.stages.plan ? el("span", "", `Ticket ${r.ticket}`) : "", time(r.at)))), row = el("div", "row grid", head, track(r, data.stages));
+        el("span", "sub", el("span", "pill " + r.tone, r.result), el("span", "", who_is(r.author), does(title(p, who_is(r.author)))), r.tier ? el("span", "", `Tier ${r.tier}`) : "", r.ticket && !r.stages.plan ? el("span", "", `Ticket ${r.ticket}`) : "", time(r.at)))), row = el("div", "row grid", head, track(r, data.stages));
       const more = el("div", "fold", el("div", "", details(r, data.stages, p)));
       head.id = id; head.type = "button"; more.id = id + "d";
       head.setAttribute("aria-controls", more.id);
@@ -2126,7 +2165,7 @@ function render() {
     if (p.hidden) body.append(el("p", "note", `${p.hidden} older commits not shown, and not searched.`));
   }
   if (!shown.length) main.append(el("p", "empty", `Nothing here matches. This dashboard shows ${data.projects.map(p => p.name).join(", ")}. To see other projects, clear the filters or open it from the folder that holds them.`));
-  const total = data.projects.length, on = q || g || who || st;
+  const total = data.projects.length, on = q || g || who || st || tier;
   const gs = new Set(shown.map(x => x.p.group).filter(Boolean)).size, bad = shown.filter(x => x.failed).length;
   $("clear").hidden = !on;
   $("tabs").replaceChildren(...[["", "All"], ["on", "Online"], ["off", "Offline"], ["bad", "Needs attention"], ["idle", "Not run"]].map(([v, t]) => {
@@ -2140,14 +2179,29 @@ function render() {
   if (focus && $(focus)) $(focus).focus();
 }
 let st = "";
+const shut = new Set();
+function folder() {
+  const n = document.createElementNS("http://www.w3.org/2000/svg", "svg"), d = document.createElementNS(n.namespaceURI, "path");
+  n.setAttribute("viewBox", "0 0 20 20"); n.setAttribute("class", "folder"); n.setAttribute("aria-hidden", "true");
+  d.setAttribute("d", "M2 5.5A1.5 1.5 0 0 1 3.5 4h4l2 2h7A1.5 1.5 0 0 1 18 7.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 14.5z");
+  n.append(d);
+  return n;
+}
 const views = new Map();
 function jump(data, state) {
   const box = $("jump"), sorted = [...data.projects].sort((a, b) => !a.group - !b.group || a.group.localeCompare(b.group) || a.i - b.i);
   const kids = [];
-  let last = "";
+  const grouped = data.projects.some(p => p.group);
+  let last = null;
   for (const p of sorted) {
-    if (p.group !== last) kids.push(el("p", "", p.group || "No group"));
+    if (grouped && p.group !== last) {
+      const f = el("button", "fold-er", folder(), el("span", "", p.group || "Not in a folder"), el("small", "", String(sorted.filter(x => x.group === p.group).length)));
+      f.type = "button"; f.setAttribute("aria-expanded", !shut.has(p.group)); f.id = "f" + p.i;
+      f.onclick = () => { shut.has(p.group) ? shut.delete(p.group) : shut.add(p.group); jump(latest, state); $(f.id).focus(); };
+      kids.push(f);
+    }
     last = p.group;
+    if (grouped && shut.has(p.group)) continue;
     const s = state(p), newest = p.releases[0], b = el("button", "", el("span", "dot " + (p.error || s.off ? "bad" : s.on ? "live" : s.bad ? newest.tone : s.live ? "good" : newest && newest.tone === "good" ? "good" : "")), el("span", "", p.name));
     b.type = "button"; b.title = s.off ? "Offline" : s.on ? "Online" : s.bad ? "Needs attention" : s.live ? "Live" : "Nothing live";
     b.onclick = () => {
@@ -2155,6 +2209,7 @@ function jump(data, state) {
       if (!$("p" + p.i)) { $("filters").reset(); st = ""; }
       setTimeout(() => { render(); $("p" + p.i).scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"}); }, 30);
     };
+    if (grouped) b.className = "in";
     kids.push(b);
   }
   const top = box.scrollTop;
@@ -2223,8 +2278,9 @@ def group_of(cfg, path):
     if cfg.get("group"):
         return str(cfg["group"])
     start = Path(START).resolve()
-    top = (start, Path.home().resolve(), Path(path.anchor))
-    return "" if path.parent in top or path == start or path in start.parents else path.parent.name
+    alone = path == start or path in start.parents  # opened from inside this one project
+    loose = path.parent in (Path.home().resolve(), Path(path.anchor))
+    return "" if alone or loose else path.parent.name
 
 
 def current_run():
@@ -2243,6 +2299,33 @@ def log_tail(sha, stage, step):
     except OSError:
         return ""
     return "\n".join(re.sub(r"\x1b\[[0-9;]*m", "", text).rstrip().splitlines()[-25:])
+
+
+def earned_tier(state, cfg, signed):
+    """The highest tier a finished run really met, and what it lacked for the next one.
+
+    This looks at what ran, not at the `tier` setting. A waiver only counts up to the tier the
+    project had chosen: skipping a step is allowed there, but it doesn't earn a higher one.
+    """
+    if first_open(state) < len(STAGES):
+        return 0, []
+    did = {(s, x["name"]): x["status"] for s, e in state.items() for x in e["steps"]}
+    chosen = max(e["tier"] for e in state.values())
+    try:
+        if "rollback" in steps_of(cfg, "deploy"):
+            did["deploy", "rollback"] = "passed"  # it only runs when needed, so having it counts
+    except (AttributeError, KeyError, TypeError):
+        pass
+    best = 0
+    for tier in (1, 2, 3):
+        lacks = [f"{s}: {n}" for s in STAGES for n in REQUIRED[s][tier]
+                 if did.get((s, n)) != "passed" and not (did.get((s, n)) == "waived" and tier <= chosen)]
+        if tier == 3 and not lacks and not signed():
+            lacks = ["signed records"]
+        if lacks:
+            return best, lacks
+        best = tier
+    return best, []
 
 
 def plan_ticket(state, sha):
@@ -2323,6 +2406,7 @@ def release_view(sha, row, run, logs, now, commits):
     else:
         result, tone = "Not run yet", "idle"
     # The commit holds its own configuration, so even old releases can name their tools.
+    then = {}
     try:
         then = yaml.load(git("show", f"{sha}:{CONFIG}", check=False).stdout, StrictLoader)
         info = tooling(then, git("show", f"{sha}:package.json", check=False).stdout) \
@@ -2344,6 +2428,8 @@ def release_view(sha, row, run, logs, now, commits):
     problem = check_chain(entries, sha)
     if problem:
         result, tone = "Record not intact", "bad"
+    tier, lacks = (0, []) if problem or back else earned_tier(
+        state, then, lambda: not check_signatures(entries, SIGNERS)[0])
     if row is None:
         plan = git("show", f"{sha}:{PLAN}", check=False).stdout
         try:
@@ -2366,6 +2452,7 @@ def release_view(sha, row, run, logs, now, commits):
             "author_email": git("log", "-1", "--format=%ae", sha),
             "at": entries[-1]["at"] if entries else git("log", "-1", "--format=%cI", sha),
             "result": result, "tone": tone, "stages": stages, "back": back,
+            "tier": tier, "lacks": lacks,
             **{k: str(row.get(k, "")) for k in ("intent", "ticket", "reviewed_by", "version",
                                                "deployed_by", "deployed_at", "record")}}
 
@@ -2391,8 +2478,10 @@ def project_view(path, logs, limit=25):
                                   dt.datetime.fromisoformat(v["at"]), age[v["sha"]]), reverse=True)
         live = next((v["sha"] for v in views if v["sha"] in rows
                      and rows[v["sha"]]["outcome"].startswith("Live")), "")
+        latest = next((v for v in views if v["tier"]), {"tier": 0, "lacks": []})
         return {"name": str(cfg.get("project")), "path": str(path), "tier": cfg.get("tier"),
-                "tooling": info, "group": group_of(cfg, path),
+                "earned": latest["tier"], "lacks": latest["lacks"],
+                "tooling": info, "group": group_of(cfg, path), "source": repository(),
                 "people": {} if validate(cfg)[0] else cfg.get("people") or {},
                 "brief": read_brief(), "roles": {} if validate(cfg)[0] else cfg.get("roles") or {},
                 "site": "" if validate(cfg)[0] else site_of(cfg, {

@@ -1,10 +1,10 @@
 ---
-intent: Show where each stage was done, and each person's role
-anchor: 388af05341abcc6186180a19090cb07554c7411a
+intent: Show earned tiers, repository names, roles and where each stage was done
+anchor: 6892fcd5a6c0b2f3e60246fe80c1bbb3c50fe901
 created: '2026-12-22'
 ---
 
-# Show where each stage was done, and each person's role
+# Show earned tiers, repository names, roles and where each stage was done
 
 ## Done when
 

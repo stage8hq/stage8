@@ -36,6 +36,8 @@ that tier requires. Tiers are cumulative.
 - A tool MUST check that required steps are present before it runs anything.
 - A project MAY name the `group` it belongs to. It and each stage MAY name an `owner`, or a list of them, and a step MAY name its `tool` and a web `link`.
   These are descriptive. None affects whether a stage passes. A stage's own owner takes precedence over the project's.
+- A tool MAY report the tier a finished run met, which can differ from the one the project declares.
+  A waived step counts only up to the declared tier.
 - This document defines step names, not quality. Passing `load` means a step named `load` passed.
 
 A **waiver** replaces a required step with a written reason. It MAY have an end date, and MUST have

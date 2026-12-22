@@ -66,6 +66,10 @@ A tier is a list of named steps you must supply. Tier 3 also requires signed rec
 | operate | | config | scaling, flags, secrets |
 | monitor | ping | alerts | traces, feedback |
 
+The `tier` setting is a promise: runs must meet it. The dashboard shows the tier a project has
+**earned**, which is the highest one its latest finished run really met. A project set to tier 1 that
+does everything tier 2 asks is shown as tier 2.
+
 `stage8 tier 3` prints exactly what you are missing. `stage8 tier 3 --set` switches once nothing is.
 stage8 checks that a `load` step exists and passes. It can't tell whether it is a good load test.
 
@@ -152,8 +156,8 @@ stage8 dashboard
 ```
 
 Opens a page on your own computer, usually at http://localhost:8808. Run it in a project to see that
-one, or in the folder that holds your projects to see them all. A folder of projects inside that
-one is shown as a group. To group projects kept elsewhere, add `group: My product` to each
+one, or in the folder that holds your projects to see them all. Each folder that holds repositories
+is shown as a group. To group projects kept elsewhere, add `group: My product` to each
 `stage8.yaml`. You can filter by group, person and status, or search. Searching for a ticket finds
 one feature across every project. It shows how far each commit got,
 what is live, and why anything failed. It follows runs as they happen. Give it your live
@@ -245,6 +249,15 @@ records, put the private key in a repository secret named `STAGE8_SIGNING_KEY`.
 
 A squash or merge creates a new SHA, so `main` runs all the stages again on what actually ships.
 
+## How it maps to GitHub
+
+| In stage8 | On GitHub |
+|---|---|
+| Group | Usually an organisation. In stage8 it is a folder of repositories, or a `group:` name |
+| Project | A repository (not GitHub's planning boards, which are also called Projects) |
+| Ticket | An issue |
+| Run | A commit, and the Actions run that released it |
+
 ## The spec
 
 The stages, tiers and record format are written down in [SPEC.md](https://github.com/stage8hq/stage8/blob/main/SPEC.md), so anyone can build a
@@ -255,6 +268,9 @@ compatible tool. It is a draft, and will change with what early users find.
     python3 -m unittest discover tests
 
 ## Changes
+
+**0.13.0** shows the tier each project has earned from its runs, groups by folder throughout, and puts
+each project's repository under its name.
 
 **0.12.1** shows each person's role beside their name.
 

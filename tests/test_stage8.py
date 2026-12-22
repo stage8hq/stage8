@@ -769,6 +769,19 @@ class Tools(Base):
         self.assertEqual(r["stages"]["build"]["ran_on"], {"name": "Own computer"})
         self.assertEqual(r["stages"]["test"]["ran_on"], {"name": "GitHub Actions", "url": run})
 
+    def test_repository_name_never_shows_credentials(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.repo)
+        self.assertEqual(stage8.repository(), {"name": "", "url": ""})
+        self.git("remote", "add", "origin", "x")
+        for remote, name, url in (
+                ("https://me:tok3n@github.com/acme/shop.git", "acme/shop", "https://github.com/acme/shop"),
+                ("git@gitlab.com:acme/web/shop.git", "acme/web/shop", "https://gitlab.com/acme/web/shop"),
+                ("https://me:tok3n@git.corp.example/acme/shop.git", "acme/shop", ""),
+                ("git@git.corp.example:acme/shop.git", "acme/shop", "")):
+            self.git("remote", "set-url", "origin", remote)
+            self.assertEqual(stage8.repository(), {"name": name, "url": url}, remote)
+
     def test_assign_keeps_the_rest_of_the_file(self):
         self.write("a.py", "")
         self.s8("init")
@@ -870,6 +883,30 @@ class Dashboard(Base):
             gh.write_text("#!/bin/sh\nexit 1\n")
             self.assertIn("did not share", stage8.github_roles("acme/shop")["problem"])
 
+    def test_tier_is_earned_from_what_ran(self):
+        self.ready(tier=1)                     # set to 1, but it does everything tier 3 asks
+        self.assertEqual(self.snapshot()[0]["earned"], 0)
+        self.s8("run")
+        self.assertEqual(self.snapshot()[0]["earned"], 3)
+
+        def next_run(tier, code=0, **over):
+            self.config(tier, **over)
+            self.s8("plan", os.urandom(4).hex(), "--ticket", "ABC-2")
+            self.commit("x\n\nReviewed-by: Pat <pat@example.com>")
+            self.s8("run", code=code)
+            return self.snapshot()[0]
+        fewer = {k: v for k, v in TIER3["test"].items() if k not in ("load", "sast")}
+        p = next_run(1, test=fewer)
+        self.assertEqual((p["earned"], p["lacks"]), (2, ["test: sast", "test: load"]))
+        # Skipping with a reason is fine at the tier you chose, but earns nothing above it.
+        skip = {"until": __import__("datetime").date(2999, 1, 1), "reason": "x"}
+        waived = {**fewer, "waive": {"load": skip, "sast": skip}}
+        self.assertEqual(next_run(2, test=waived)["earned"], 2)
+        self.assertEqual(next_run(3, test=waived)["earned"], 3)
+        self.assertEqual(next_run(1, test={**TIER3["test"], "unit": "false"}, code=1)["earned"], 3)
+        del self.env["S8_SIGNING_KEY"]
+        self.assertEqual(next_run(2)["lacks"], ["signed records"])
+
     def test_brief_roles_and_shared_stages(self):
         self.write("a.py", "")
         self.s8("init")
@@ -946,9 +983,8 @@ class Dashboard(Base):
             self.git("commit", "-qm", "x", cwd=d)
         found = self.snapshot(cwd=self.tmp / "home")
         self.assertEqual({p["name"]: p["group"] for p in found},
-                         {"solo": "", "web": "shop", "api": "shop", "other": "Shop team"})
-        # Inside the group itself there is nothing to tell apart.
-        self.assertEqual({p["group"] for p in self.snapshot(cwd=self.tmp / "home/shop")}, {""})
+                         {"solo": "home", "web": "shop", "api": "shop", "other": "Shop team"})
+        self.assertEqual({p["group"] for p in self.snapshot(cwd=self.tmp / "home/shop")}, {"shop"})
         self.assertEqual({p["group"] for p in self.snapshot(cwd=self.tmp / "home/shop/web")}, {""})
 
     def test_nothing_to_show(self):
