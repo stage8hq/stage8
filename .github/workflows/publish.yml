@@ -1,0 +1,36 @@
+# Publishes to PyPI when a release is published on GitHub.
+# PyPI trusts this workflow by name, so there is no password or token to store.
+name: publish
+on:
+  release:
+    types: [published]
+permissions: {contents: read}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13"}
+      - name: Check that the release tag matches the version in the code
+        env: {TAG: "${{ github.event.release.tag_name }}"}
+        run: |
+          python -m pip install pyyaml build twine
+          test "$TAG" = "v$(python stage8.py --version)"
+      - name: Test
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@localhost
+          python -m unittest discover tests
+      - run: python -m build && python -m twine check --strict dist/*
+      - uses: actions/upload-artifact@v7
+        with: {name: dist, path: dist/}
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions: {id-token: write}
+    steps:
+      - uses: actions/download-artifact@v8
+        with: {name: dist, path: dist/}
+      - uses: pypa/gh-action-pypi-publish@release/v1

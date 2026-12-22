@@ -28,7 +28,7 @@ from pathlib import Path
 
 import yaml
 
-__version__ = "0.9.3"
+__version__ = "0.9.4"
 RECORD_VERSION = 1
 
 CONFIG = "stage8.yaml"

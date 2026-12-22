@@ -7,7 +7,7 @@ commit, and puts the old version back if a release goes wrong.
 
     plan → code → build → test → release → deploy → operate → monitor
 
-![The stage8 dashboard, showing how far each commit got](docs/dashboard.png)
+![The stage8 dashboard, showing how far each commit got](https://raw.githubusercontent.com/stage8hq/stage8/main/docs/dashboard.png)
 
 - **Start in minutes.** `stage8 init` sets up a new project that runs straight away.
 - **Keep your tools.** Every step is a command you choose, so there is nothing to migrate.
@@ -26,7 +26,7 @@ project. If you try it, please open an issue and say what got in your way.
 Needs Python 3.9+, git and [pipx](https://pipx.pypa.io). macOS or Linux; Windows through WSL.
 
 ```sh
-pipx install git+https://github.com/stage8hq/stage8.git
+pipx install stage8
 
 cd your-project
 stage8 init              # detects Node, Python, Go or Rust and writes stage8.yaml
@@ -235,7 +235,7 @@ A squash or merge creates a new SHA, so `main` runs all the stages again on what
 
 ## The spec
 
-The stages, tiers and record format are written down in [SPEC.md](SPEC.md), so anyone can build a
+The stages, tiers and record format are written down in [SPEC.md](https://github.com/stage8hq/stage8/blob/main/SPEC.md), so anyone can build a
 compatible tool. It is a draft, and will change with what early users find.
 
 ## Tests
@@ -243,6 +243,8 @@ compatible tool. It is a draft, and will change with what early users find.
     python3 -m unittest discover tests
 
 ## Changes
+
+**0.9.4** is the first version on PyPI.
 
 **0.9.3** uses neutral names in the examples.
 
@@ -275,4 +277,4 @@ made by 0.1.0 are not readable; run those commits again.
 
 ## Licence
 
-[Apache 2.0](LICENSE). stage8 is made by eebsoh.
+[Apache 2.0](https://github.com/stage8hq/stage8/blob/main/LICENSE). stage8 is made by eebsoh.

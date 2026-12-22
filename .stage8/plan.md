@@ -1,6 +1,6 @@
 ---
 intent: Publish stage8 to PyPI
-anchor: 8d850e94d8e8bdc6217d6e47b5792b94efcee87c
+anchor: 5813007bd94d981605dc3ff0f4e5961873beca11
 created: '2026-12-22'
 ---
 
