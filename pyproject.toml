@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stage8"
-version = "0.14.0"
-description = "Eight fixed delivery stages, pluggable steps, one record per commit SHA"
+version = "0.15.0"
+description = "Ship properly from day one: every change passes eight checkpoints, with the record in your own repository"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""stage8: eight fixed delivery stages, pluggable steps, one record per commit SHA."""
+"""stage8: ship properly from day one. Eight checkpoints for every change, one record per commit."""
 from __future__ import annotations
 
 import argparse
@@ -15,6 +15,7 @@ import http.server
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -29,7 +30,7 @@ from pathlib import Path
 
 import yaml
 
-__version__ = "0.14.0"
+__version__ = "0.15.0"
 RECORD_VERSION = 1
 
 CONFIG = "stage8.yaml"
@@ -37,6 +38,7 @@ PLAN = ".stage8/plan.md"
 SIGNERS = ".stage8/signers"
 BRIEF = ".stage8/brief.md"
 NOTES = "stage8"
+CALENDAR = "stage8-calendar"  # hours and bookings: useful, but never evidence
 STAGES = ["plan", "code", "build", "test", "release", "deploy", "operate", "monitor"]
 
 # The core of the spec is this table: which named steps each tier demands.
@@ -163,7 +165,7 @@ def validate(cfg, tier=None):
     """Return (errors, gaps). Gaps are (stage, step) pairs the tier needs and nobody supplied."""
     errors, gaps = [], []
     unknown = set(cfg) - {"stage8", "project", "tier", "default_branch", "owner", "group", "people", "sync",
-                          "roles", "site",
+                          "roles", "site", "lead",
                           "stages"}
     errors += [f"unknown top-level key '{k}'" for k in sorted(map(str, unknown))]
     if cfg.get("stage8") != 1:
@@ -174,6 +176,8 @@ def validate(cfg, tier=None):
                if k in cfg and not is_name(cfg[k])]
     if "owner" in cfg and not names_in(cfg["owner"]):
         errors.append("'owner' must be a name, or a list of names")
+    if "lead" in cfg and not names_in(cfg["lead"]):
+        errors.append("'lead' must be a name, or a list of names")
     if "site" in cfg and not re.fullmatch(r"https?://[^\s/]\S*", str(cfg["site"])):
         errors.append("'site' must be a web address starting with http:// or https://")
     roles = cfg.get("roles") or {}
@@ -984,14 +988,14 @@ def announced():
 
 
 @contextlib.contextmanager
-def lock(repo=".", wait=5):
+def lock(repo=".", wait=5, name="lock"):
     """One writer at a time. Waits a little, because syncing holds this for a moment."""
     try:
         import fcntl
     except ImportError:  # no flock on this platform; run unlocked
         yield
         return
-    with open(state_dir(repo) / "lock", "w") as f:
+    with open(state_dir(repo) / name, "w") as f:
         until = time.monotonic() + wait
         while True:
             try:
@@ -1004,7 +1008,8 @@ def lock(repo=".", wait=5):
         yield
 
 
-OURS, THEIRS = f"refs/notes/{NOTES}", f"refs/notes/{NOTES}-remote"
+def refs_of(name):
+    return f"refs/notes/{name}", f"refs/notes/{name}-remote"
 
 
 def remote_git(repo, *args):
@@ -1032,42 +1037,190 @@ def pull_records(remote, repo=".", wait=5):
     p = remote_git(repo, "fetch", "--quiet", remote)
     if p.returncode:
         raise Stage8Error(why(p))
-    p = remote_git(repo, "ls-remote", remote, OURS)
+    p = remote_git(repo, "ls-remote", remote, *(refs_of(n)[0] for n in (NOTES, CALENDAR)))
     if p.returncode:
         raise Stage8Error(why(p))
-    if not p.stdout.strip():
-        return
-    p = remote_git(repo, "fetch", "--quiet", remote, f"+{OURS}:{THEIRS}")
-    if p.returncode:
-        raise Stage8Error(why(p))
-    with lock(repo, wait):
-        if has_ref(repo, OURS):
-            git("-C", str(repo), "notes", f"--ref={NOTES}", "merge", "-q", "-s", "cat_sort_uniq",
-                THEIRS, env=BOT)
-        else:
-            git("-C", str(repo), "update-ref", OURS, THEIRS)
-
-
-def push_records(remote, repo="."):
-    """Send our records. If someone else got there first, take theirs in and try again."""
-    if not has_ref(repo, OURS):
-        return False
-    for attempt in range(4):
-        sent = git("-C", str(repo), "rev-parse", OURS)
-        p = remote_git(repo, "push", "--quiet", remote, f"{sent}:{OURS}")
-        if not p.returncode:
-            git("-C", str(repo), "update-ref", THEIRS, sent)
-            return True
-        if attempt == 3 or not re.search(r"fetch first|non-fast-forward|cannot lock ref", p.stderr):
+    there = {line.split("\t")[-1] for line in p.stdout.splitlines()}
+    for name in (NOTES, CALENDAR):
+        ours, theirs = refs_of(name)
+        if ours not in there:
+            continue
+        p = remote_git(repo, "fetch", "--quiet", remote, f"+{ours}:{theirs}")
+        if p.returncode:
             raise Stage8Error(why(p))
-        pull_records(remote, repo)
+        # A run holds the record's lock until it ends; hours needn't wait for that.
+        with lock(repo, wait, "lock" if name == NOTES else "calendar-lock"):
+            if has_ref(repo, ours):
+                git("-C", str(repo), "notes", f"--ref={name}", "merge", "-q", "-s",
+                    "cat_sort_uniq", theirs, env=BOT)
+            else:
+                git("-C", str(repo), "update-ref", ours, theirs)
+
+
+def push_records(remote, repo=".", names=(NOTES, CALENDAR)):
+    """Send what we hold. If someone else got there first, take theirs in and try again."""
+    sent_any = False
+    for name in names:
+        ours, theirs = refs_of(name)
+        if not has_ref(repo, ours):
+            continue
+        for attempt in range(4):
+            sent = git("-C", str(repo), "rev-parse", ours)
+            p = remote_git(repo, "push", "--quiet", remote, f"{sent}:{ours}")
+            if not p.returncode:
+                git("-C", str(repo), "update-ref", theirs, sent)
+                sent_any = True
+                break
+            if attempt == 3 or not re.search(r"fetch first|non-fast-forward|cannot lock ref", p.stderr):
+                raise Stage8Error(why(p))
+            pull_records(remote, repo)
+    return sent_any
 
 
 def unsent(repo):
-    """Do we hold records the remote had not got when we last looked?"""
-    return has_ref(repo, OURS) and not (
-        has_ref(repo, THEIRS) and
-        git_ok("-C", str(repo), "merge-base", "--is-ancestor", OURS, THEIRS))
+    """Do we hold anything the remote had not got when we last looked?"""
+    return any(has_ref(repo, ours) and not (
+        has_ref(repo, theirs) and
+        git_ok("-C", str(repo), "merge-base", "--is-ancestor", ours, theirs))
+        for ours, theirs in map(refs_of, (NOTES, CALENDAR)))
+
+
+# --- the calendar: who is free, and what is booked ---------------------------------------------
+
+HALF_HOUR = 1800
+
+
+def to_slot(text):
+    """'2027-01-04T09:30Z' as a count of half hours, so every time zone agrees on it."""
+    if not isinstance(text, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:(00|30)Z", text):
+        raise ValueError("not a half hour")
+    return int(dt.datetime.fromisoformat(text[:-1] + "+00:00").timestamp()) // HALF_HOUR
+
+
+def from_slot(n):
+    return dt.datetime.fromtimestamp(n * HALF_HOUR, dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+
+
+def read_event(line):
+    """One line of the calendar, or None if it isn't one we understand."""
+    try:
+        e = json.loads(line)
+        if e["v"] != 1 or not all(map(is_name, (e["id"], e["at"], e["by"]))):
+            return None
+        if e["type"] == "cancel":
+            return e if is_name(e["booking"]) else None
+        e["slots"] = [[to_slot(a), to_slot(b)] for a, b in e["times"]]
+        if not e["slots"] or any(not a < b <= a + 48 for a, b in e["slots"]):
+            return None
+        if e["type"] == "hours":
+            return e if isinstance(e["free"], bool) else None
+        ok = (e["type"] == "booking" and e["kind"] in ("meeting", "work") and is_name(e["title"])
+              and names_in(e["with"]) and isinstance(e["run"], str) and e["stage"] in ["", *STAGES])
+        return e if ok else None
+    except (ValueError, KeyError, TypeError, OverflowError):
+        return None
+
+
+def calendar_page():
+    """Notes hang on an object. This one is the same everywhere, so everyone's notes meet."""
+    return git("hash-object", "-w", "--stdin", stdin="stage8 calendar\n")
+
+
+def read_calendar():
+    """Apply everyone's entries in order: free hours by person, and the bookings still standing."""
+    p = git("notes", f"--ref={CALENDAR}", "show", calendar_page(), check=False)
+    events = [e for e in map(read_event, p.stdout.splitlines()) if e] if not p.returncode else []
+    since = int(time.time()) // HALF_HOUR - 7 * 48
+    hours, booked = {}, {}
+    for e in sorted(events, key=lambda e: (e["at"], e["id"])):
+        if e["type"] == "hours":
+            mine = hours.setdefault(e["by"], set())
+            for a, b in e["slots"]:
+                (mine.update if e["free"] else mine.difference_update)(range(max(a, since), b))
+        elif e["type"] == "booking":
+            booked[e["id"]] = {k: e[k] for k in ("id", "by", "kind", "title", "slots", "with", "run", "stage")}
+    for e in events:  # last, so a cancellation holds whatever two computers' clocks say
+        if e["type"] == "cancel":
+            booked.pop(e["booking"], None)
+    out = {}
+    for who, slots in hours.items():
+        spans = []
+        for n in sorted(slots):
+            if spans and spans[-1][1] == n:
+                spans[-1][1] = n + 1
+            else:
+                spans.append([n, n + 1])
+        out[who] = spans
+    return {"hours": out, "bookings": sorted((b for b in booked.values() if b["slots"][-1][1] > since),
+                                             key=lambda b: b["slots"][0])}
+
+
+def leads_of(cfg):
+    """Who may book other people's time: the lead, or else whoever looks after the plan."""
+    plan = (cfg.get("stages") or {}).get("plan") or {}
+    return names_in(cfg.get("lead") or plan.get("owner") or cfg.get("owner") or "")
+
+
+def person_of(ids, people):
+    """The name these emails and usernames go by in one project, and everything they answer to."""
+    ids = [i for i in ids if i]
+    low = {i.lower() for i in ids}
+    name = next((n for n, also in people.items() if low & {x.lower() for x in [n, *also]}),
+                ids[-1] if ids else "")
+    return name, low | {name.lower()}
+
+
+def git_ids():
+    """Who git says is working here. One repository can use a different name from the next."""
+    return [git("config", k, check=False).stdout.strip() for k in ("user.email", "user.name")]
+
+
+def write_calendar(cfg, ids, ask):
+    """Check one request from the dashboard, and add it. People change only their own hours."""
+    you, names = person_of(ids, cfg.get("people") or {})
+    if not you:
+        raise Stage8Error("git doesn't know your name yet: set user.name and user.email")
+    lead = bool(names & {n.lower() for n in leads_of(cfg)})
+    event = {"v": 1, "id": os.urandom(8).hex(), "by": you, "type": ask.get("type"),
+             "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="microseconds")}
+    if event["type"] == "cancel":
+        old = next((b for b in read_calendar()["bookings"] if b["id"] == ask.get("booking")), None)
+        if not old:
+            raise Stage8Error("that booking has already gone")
+        if not lead and old["by"].lower() not in names:
+            raise Stage8Error("only the lead, or whoever booked it, can cancel this")
+        event["booking"] = old["id"]
+    else:
+        spans, now = ask.get("slots"), int(time.time()) // HALF_HOUR
+        if not isinstance(spans, list) or not 0 < len(spans) <= 400 or not all(
+                isinstance(x, list) and len(x) == 2 and all(type(n) is int for n in x)
+                and now - 7 * 48 <= x[0] < x[1] <= min(x[0] + 48, now + 90 * 48) for x in spans):
+            raise Stage8Error("pick a time in the next three months")
+        event["times"] = [[from_slot(a), from_slot(b)] for a, b in spans]
+        if event["type"] == "hours":
+            event["free"] = ask.get("free")
+        else:
+            if not lead:
+                raise Stage8Error("only the project's lead can book people's time")
+            if spans[-1][1] <= now:
+                raise Stage8Error("that time has already passed")
+            event |= {k: ask.get(k) for k in ("kind", "title", "with", "run", "stage")}
+            if not is_name(event["title"]) or len(event["title"]) > 120:
+                raise Stage8Error("give it a name, up to 120 characters")
+            if not isinstance(event["with"], list) or not names_in(event["with"]) or len(event["with"]) > 50:
+                raise Stage8Error("choose who it is for")
+            if event["run"] and not (re.fullmatch(r"[0-9a-f]{40}", str(event["run"])) and git_ok(
+                    "cat-file", "-e", f"{event['run']}^{{commit}}")):
+                raise Stage8Error("that run isn't in this project")
+    line = json.dumps(event, sort_keys=True, ensure_ascii=False)
+    if not read_event(line):
+        raise Stage8Error("that isn't something the calendar can hold")
+    with lock(wait=5, name="calendar-lock"):
+        at = calendar_page()
+        p = git("notes", f"--ref={CALENDAR}", "show", at, check=False)
+        old = p.stdout.rstrip("\n").splitlines() if not p.returncode else []
+        git("notes", f"--ref={CALENDAR}", "add", "-f", "-F", "-", at,
+            stdin="\n".join([*old, line]) + "\n", env=BOT)
 
 
 def cmd_run(a):
@@ -1694,6 +1847,34 @@ button.stop:focus-visible{outline-offset:0;border-radius:8px}
 .turn button{border:1px solid var(--rule);background:var(--sheet);border-radius:8px;padding:4px 12px;cursor:pointer}
 .turn button:hover:not(:disabled){border-color:var(--line);color:var(--line)}.turn button:disabled{color:var(--off);cursor:default}
 .steps.plain li{grid-template-columns:1fr auto}
+/* availability */
+.soft{color:var(--soft)}.line{display:block}
+.project .hours h3{margin:0}.project .hours>h3{margin:26px 0 4px}
+.calbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:16px 0 12px}
+.hours .turn button,.desk button,.person .turn button{border:1px solid var(--rule);background:var(--sheet);border-radius:8px;padding:4px 12px;cursor:pointer}
+.hours button:disabled{color:var(--off);cursor:default}
+.desk button.go{background:var(--line);border-color:var(--line);color:var(--sheet);font-weight:600}.desk button.go:disabled{background:var(--rule);border-color:var(--rule);color:var(--soft)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.chips button{display:flex;align-items:center;gap:7px;border:1px solid var(--rule);background:none;border-radius:99px;padding:3px 12px 3px 4px;cursor:pointer}
+.chips button[aria-pressed=true]{border-color:var(--line);background:var(--tint)}
+.calsplit{display:grid;grid-template-columns:minmax(0,1fr) 316px;gap:24px;align-items:start}
+.cal{display:grid;grid-template-columns:48px repeat(7,minmax(0,1fr));gap:3px;user-select:none}
+.cal .day{text-align:center;font-size:13px;color:var(--soft);padding-bottom:4px}.cal .today{color:var(--line);font-weight:700}
+.cal .hour{font-size:12px;color:var(--soft);text-align:right;padding-right:6px;font-variant-numeric:tabular-nums}
+.cell{height:30px;border:0;border-radius:5px;padding:0 5px;min-width:0;overflow:hidden;cursor:pointer;font-size:13px;background:color-mix(in srgb,var(--line) var(--heat,0%),var(--open));box-shadow:inset 0 0 0 1px var(--rule)}
+.cell.full{color:var(--sheet);font-weight:600}
+.cell.has{background:var(--backtint);color:var(--back);font-weight:600;font-size:12px}.cell.has span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cell.mine{border-left:4px solid var(--ok)}.cell.past{opacity:.45}
+.cell.picked{outline:2px solid var(--ink);outline-offset:-2px}.cell:focus-visible{outline:3px solid var(--ink);outline-offset:0}
+.calkey{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0;font-size:13px}.calkey i{width:16px;height:16px;border-radius:4px;box-shadow:inset 0 0 0 1px var(--rule)}.calkey i+*{margin:0}.calkey i:not(:first-child){margin-left:10px}
+.k1{background:color-mix(in srgb,var(--line) 28%,var(--open))}.k2{background:var(--line)}.k3{background:var(--backtint)}.k4{border-left:4px solid var(--ok)}
+.desk{background:var(--open);border-radius:12px;padding:18px;display:grid;gap:12px}.desk p{margin:0}.desk form{display:grid;gap:12px;border-top:1px solid var(--rule);padding-top:16px}
+.desk label{display:grid;gap:3px;min-width:0}.desk .soft{font-size:13px}.desk input[type=text],.desk select{width:100%;min-width:0;height:36px;border:1px solid var(--rule);border-radius:8px;background:var(--sheet);padding:0 9px}
+.desk .pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}.desk button{min-height:36px;padding-inline:8px}
+.who-free{list-style:none;margin:0;padding:0;display:grid;gap:7px}.who-free li,.desk .who-free label{display:flex;align-items:center;gap:8px;flex:1}.who-free .is{margin-left:auto;font-size:13px;color:var(--soft);text-align:right}
+.who-free .ok{color:var(--ok)}.who-free .bad{color:var(--bad)}.who-free .back{color:var(--back)}
+@media(max-width:1100px){.calsplit{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.cal{grid-template-columns:38px repeat(7,minmax(0,1fr));gap:2px}.cal .day,.cal .hour{font-size:11px;padding-right:2px}.cell{padding:0 2px;height:34px}.cell.has{font-size:10px}}
 dl{margin:0}dt{color:var(--soft);font-size:13px}dd{margin:0 0 12px;overflow-wrap:anywhere}
 .steps{margin:0;padding:0;list-style:none}
 .steps li{display:grid;grid-template-columns:76px 1fr auto;gap:0 12px;padding:4px 0}
@@ -1730,7 +1911,7 @@ small{font-size:13px}.wide small{display:block;font-weight:400;color:var(--soft)
 .person{margin:0;padding:0;list-style:none}
 .person li{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--rule)}
 .person li:last-child{border-bottom:0}
-.person .main{flex:1 1 260px;overflow-wrap:anywhere}.person .aside{color:var(--soft)}
+.person .pill{min-width:82px;text-align:center}.person .main{flex:1 1 260px;overflow-wrap:anywhere}.person .aside{color:var(--soft)}
 .project h3{font-size:17px;margin:28px 0 8px}
 .needs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .note{color:var(--soft);padding:4px 0 12px;margin:8px 0}
@@ -1935,7 +2116,7 @@ function checkpoint(r, s, stages, p, go) {
   const facts = el("dl"), on = (x && x.ran_on) || {}, ref = (x && x.ref) || {}, owners = x ? (x.owner || "").split(", ").filter(Boolean) : now.owners;
   for (const [k, v] of [["For the run", r.change], ["Looked after by", owners.length ? all(p, owners) : "Nobody assigned"],
       ["Run by", x && x.ran_by ? named(p, x.ran_by) : ""], ["Ran on", on.name ? link(on.name, on.url) : ""],
-      ["See it", ref.url ? link(ref.all || ref.text, ref.url) : ""], ["When", x && x.at ? when(x.at) : ""]])
+      ["See it", ref.url ? link(ref.all || ref.text, ref.url) : ""], ["When", x && x.at ? when(x.at) : ""], ["Booked", booked(p, b => b.run === r.sha && b.stage === s)]])
     if (v) facts.append(el("dt", "", k), el("dd", "", v));
   const list = el("ul", "steps plain"), i = stages.indexOf(s);
   if (!x) {
@@ -1958,7 +2139,7 @@ function details(r, stages, p) {
   const facts = el("dl"), runners = [...new Set(stages.map(s => (r.stages[s] || {}).ran_by).filter(Boolean))];
   for (const [k, v, url] of [["Why", r.intent || (r.ticket ? "" : "No plan recorded")], ["Ticket", r.ticket, r.ticket_link],
       ["Author", named(p, r.author)], ["Reviewed by", r.reviewed_by ? all(p, r.reviewed_by.split(", ")) : "No review recorded"],
-      ["Run by", runners.length ? all(p, runners) : ""], ["Version", r.version], ["Record", r.record], ["Commit", r.sha, r.commit_link]])
+      ["Run by", runners.length ? all(p, runners) : ""], ["Version", r.version], ["Booked", booked(p, b => b.run === r.sha)], ["Record", r.record], ["Commit", r.sha, r.commit_link]])
     if (v) facts.append(el("dt", "", k), el("dd", "", typeof v === "string" ? link(v, url) : v));
   const list = el("ul", "steps");
   for (const s of stages) {
@@ -2002,7 +2183,7 @@ function roles(p) {
   const add = (x, what, n) => {
     if (!x) return;
     x = who_is(x);
-    if (!out.has(x)) out.set(x, {owns: [], wrote: 0, reviewed: 0, ran: 0, signs: false, github: ""});
+    if (!out.has(x)) out.set(x, {owns: [], wrote: 0, reviewed: 0, ran: 0, signs: false, github: "", hours: false});
     const o = out.get(x);
     if (typeof o[what] === "number") o[what]++; else if (what === "owns") o.owns.push(n); else o[what] = n;
   };
@@ -2014,6 +2195,7 @@ function roles(p) {
     new Set(Object.values(r.stages).map(x => x.ran_by)).forEach(e => add(e, "ran"));
   }
   (p.signers || []).forEach(n => add(n, "signs", true));
+  Object.keys((p.calendar || {}).hours || {}).forEach(n => add(n, "hours", true));
   for (const [login, role] of Object.entries((p.access || {}).roles || {})) add(login, "github", role);
   return out;
 }
@@ -2027,6 +2209,157 @@ function badge(p) {
 const page = () => { try { return decodeURIComponent(location.hash.slice(2)); } catch { return ""; } };
 
 const GITHUB = {admin: "Everything, including settings and access", maintain: "Change code and most settings", write: "Change code", triage: "Manage issues only", read: "Look, but not change"};
+// Times are counted in half hours since 1970, so people in different time zones line up.
+const HALF = 1800e3, desks = new Map();
+let dragging = false;
+const clock = n => new Date(n * HALF).toLocaleTimeString(undefined, {hour: "2-digit", minute: "2-digit"});
+const day = n => new Date(n * HALF).toLocaleDateString(undefined, {weekday: "short", day: "numeric", month: "short"});
+const spans = xs => xs.map(([a, b]) => `${day(a)}, ${clock(a)} to ${clock(b)}`).join("; ");
+const ahead = b => b.slots[b.slots.length - 1][1] * HALF > Date.now();
+function booked(p, match) {
+  const all = ((p.calendar || {}).bookings || []).filter(b => ahead(b) && match(b));
+  return all.length ? el("span", "", ...all.map(b => el("span", "line", `${b.title}: ${spans(b.slots)}, ${b.with.map(who_is).join(", ")}`))) : "";
+}
+function upcoming(n) {
+  const all = latest.projects.flatMap(p => ((p.calendar || {}).bookings || []).filter(b => ahead(b) && b.with.some(w => who_is(w) === n)).map(b => ({p, b}))).sort((a, b) => a.b.slots[0][0] - b.b.slots[0][0]);
+  return all.length ? [el("h3", "", "Coming up"), el("ul", "person", ...all.map(({p, b}) => bookingRow(p, b, true)))] : [];
+}
+function invite(p, b) {
+  const safe = t => t.replace(/[\\;,]/g, "\\$&").replace(/\r?\n/g, "\\n"), at = n => new Date(n * HALF).toISOString().replace(/[-:]|\.\d+/g, "");
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//stage8//dashboard//EN", ...b.slots.flatMap(([x, y], i) => ["BEGIN:VEVENT", `UID:${b.id}-${i}@stage8`, `DTSTAMP:${at(Math.floor(Date.now() / HALF))}`,
+    `DTSTART:${at(x)}`, `DTEND:${at(y)}`, `SUMMARY:${safe(b.title)}`, `DESCRIPTION:${safe(`${p.name}. With ${b.with.map(who_is).join(", ")}`)}`, "END:VEVENT"]), "END:VCALENDAR", ""];
+  const a = el("a"); a.href = URL.createObjectURL(new Blob([lines.join("\r\n")], {type: "text/calendar"}));
+  a.download = (b.title.replace(/[^\p{L}\p{N} _-]/gu, "").trim() || "booking") + ".ics"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function bookingRow(p, b, named) {
+  const run = p.releases.find(r => r.sha === b.run), seat = p.seat || {};
+  const press = (text, f) => { const n = el("button", "", text); n.type = "button"; n.onclick = f; n.setAttribute("aria-label", `${text}: ${b.title}`); return n; };
+  const about = b.run ? `the run "${run ? run.change : b.run.slice(0, 7)}"${b.stage ? `, ${b.stage} checkpoint` : ""}` : "the whole project";
+  return el("li", "", el("span", "pill" + (b.kind === "work" ? " good" : " back"), b.kind === "work" ? "Work" : "Meeting"),
+    el("span", "main", el("b", "", b.title), el("span", "line", spans(b.slots)), el("span", "line soft", `${named ? p.name + ": " : ""}For ${about}. ${b.with.map(who_is).join(", ")}. Booked by ${who_is(b.by)}`)),
+    el("span", "turn", press("Add to calendar", () => invite(p, b)),
+      seat.lead || who_is(b.by) === who_is(seat.name) ? press("Cancel", () => { if (confirm(`Cancel "${b.title}"?`)) save(p, {type: "cancel", booking: b.id}); }) : ""));
+}
+async function save(p, ask, done) {
+  const desk = desks.get(p.i) || {};
+  try {
+    const a = await fetch("/calendar", {method: "POST", headers: {"Content-Type": "application/json", "X-Stage8": first.token}, body: JSON.stringify({...ask, project: p.i})});
+    desk.error = a.ok ? "" : a.status === 403 ? "This page is from an earlier dashboard. Reload it, then try again." : (await a.json()).error;
+    if (a.ok) { if (done) done(); draw(await (await fetch("/data.json")).json()); return; }
+  } catch { desk.error = "Not saved: the dashboard has stopped. Run stage8 dashboard again."; }
+  render();
+}
+
+function availability(p, data) {
+  if (!desks.has(p.i)) desks.set(p.i, {week: 0, sel: null, only: new Set(), skip: new Set(), add: new Set(), title: "", kind: "meeting", run: "", stage: "", error: "", all: false});
+  const desk = desks.get(p.i), cal = p.calendar, seat = p.seat || {}, me = who_is(seat.name), now = Date.now() / HALF;
+  const today = new Date(), monday = [today.getFullYear(), today.getMonth(), today.getDate() - (today.getDay() + 6) % 7];
+  const at = (d, half, week = desk.week) => Math.floor(new Date(monday[0], monday[1], monday[2] + week * 7 + d, 0, half * 30).getTime() / HALF);
+  // Who is free, and who is taken: a booking in any project on this page counts.
+  const free = new Map(), taken = new Map();
+  for (const [n, xs] of Object.entries(cal.hours)) { const w = who_is(n), set = free.get(w) || new Set(); for (const [a, b] of xs) for (let i = a; i < b; i++) set.add(i); free.set(w, set); }
+  for (const q of data.projects) for (const b of (q.calendar || {}).bookings || []) for (const w of new Set(b.with.map(who_is))) {
+    const map = taken.get(w) || new Map(); for (const [x, y] of b.slots) for (let i = x; i < y; i++) map.set(i, b); taken.set(w, map); }
+  const shared = [...free.keys()].sort(), team = [...new Set([...shared, ...[...p.roles].filter(([, x]) => x.title || x.owns.length || x.wrote || x.ran || x.reviewed).map(([n]) => n), ...p.leads.map(who_is), me])].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  for (const n of desk.only) if (!free.has(n)) desk.only.delete(n);
+  const counted = desk.only.size ? shared.filter(n => desk.only.has(n)) : shared;
+  const open = (n, i) => (free.get(n) || new Set()).has(i) && !(taken.get(n) || new Map()).has(i);
+  const bookings = cal.bookings.filter(ahead), marks = new Map();
+  for (const b of cal.bookings) for (const [x, y] of b.slots) for (let i = x; i < y; i++) marks.set(i, [...(marks.get(i) || []), b]);
+  // Working hours, stretched to fit anyone in another time zone.
+  let from = 8, to = 18;
+  for (let d = 0; d < 7; d++) for (let h = 0; h < 24; h++) { const a = at(d, h * 2); if (desk.all || marks.has(a) || marks.has(a + 1) || shared.some(n => free.get(n).has(a) || free.get(n).has(a + 1))) { from = Math.min(from, h); to = Math.max(to, h + 1); } }
+
+  const press = (text, id, f, cls, off) => { const b = el("button", cls || "", text); b.type = "button"; b.id = id + p.i; b.disabled = !!off; b.onclick = f; return b; };
+  const week = n => { desk.week = n; desk.sel = null; render(); };
+  const bar = el("div", "calbar", el("h3", "", `${day(at(0, 0))} to ${day(at(6, 0))}`),
+    el("span", "turn", press("Previous week", "wp", () => week(desk.week - 1), "", desk.week < 1), press("This week", "wt", () => week(0), "", !desk.week), press("Next week", "wn", () => week(desk.week + 1), "", desk.week > 7)));
+  const chips = el("div", "chips", el("span", "soft", shared.length ? "Count:" : ""), ...shared.map(n => {
+    const b = press("", "k" + encodeURIComponent(n), () => { desk.only.has(n) ? desk.only.delete(n) : desk.only.add(n); render(); });
+    b.append(face(n, "s"), n, title(p, n) ? el("span", "soft", title(p, n)) : ""); b.setAttribute("aria-pressed", desk.only.has(n)); b.title = `Count only the people you pick`; return b; }));
+  const missing = team.filter(n => !free.has(n));
+
+  const grid = el("div", "cal"), cells = [];
+  grid.setAttribute("role", "group"); grid.setAttribute("aria-label", "Who is free. Use the arrow keys to move, and Shift with them to pick a longer time");
+  grid.append(el("span"), ...[0, 1, 2, 3, 4, 5, 6].map(d => { const n = el("span", "day" + (now >= at(d, 0) && now < at(d + 1, 0) ? " today" : ""), day(at(d, 0)).replace(/[.,]/g, "")); return n; }));
+  const paint = () => cells.forEach(({n, d, h}) => { const s = desk.sel, on = !!s && d >= s.d0 && d <= s.d1 && h * 2 < s.k1 && h * 2 + 2 > s.k0; n.classList.toggle("picked", on); n.setAttribute("aria-pressed", on); });
+  for (let h = from; h < to; h++) {
+    grid.append(el("span", "hour", clock(at(0, h * 2))));
+    for (let d = 0; d < 7; d++) {
+      const a = at(d, h * 2), who = counted.filter(n => open(n, a) && open(n, a + 1)), here = [...new Set([...(marks.get(a) || []), ...(marks.get(a + 1) || [])])];
+      const full = who.length && who.length === counted.length, starts = here.filter(b => h === from || b.slots.some(([x]) => x === a || x === a + 1));
+      const n = el("button", "cell" + (full ? " full" : "") + (here.length ? " has" : "") + (a + 2 <= now ? " past" : ""), starts.length ? el("span", "", starts.map(b => b.title).join(", ")) : who.length ? String(who.length) : "");
+      n.type = "button"; n.id = `c${p.i}-${d}-${h}`; n.tabIndex = -1; n.dataset.d = d; n.dataset.h = h;
+      if (who.length && !here.length) n.style.setProperty("--heat", full ? "100%" : Math.round(12 + 48 * who.length / counted.length) + "%");
+      if (me && (free.get(me) || new Set()).has(a) && free.get(me).has(a + 1)) n.classList.add("mine");
+      n.title = [`${day(a)}, ${clock(a)} to ${clock(a + 2)}`, here.length ? "Booked: " + here.map(b => `${b.title} (${b.with.map(who_is).join(", ")})`).join("; ") : "", who.length ? `Free: ${who.join(", ")}` : counted.length ? "Nobody is free" : ""].filter(Boolean).join(". ");
+      n.setAttribute("aria-label", n.title);
+      cells.push({n, d, h}); grid.append(n);
+    }
+  }
+  const pick = (a, b) => { desk.sel = {d0: Math.min(a.d, b.d), d1: Math.max(a.d, b.d), k0: Math.min(a.h, b.h) * 2, k1: Math.max(a.h, b.h) * 2 + 2, a, b}; desk.error = ""; desk.skip.clear(); desk.add.clear(); paint(); };
+  const cellOf = e => { const n = e && e.closest && e.closest(".cell"); return n && grid.contains(n) ? {d: +n.dataset.d, h: +n.dataset.h} : null; };
+  let start = null;
+  grid.onpointerdown = e => { const c = cellOf(e.target); if (!c || e.button) return; start = c; if (e.pointerType !== "mouse") return; e.preventDefault(); dragging = true; pick(c, c); grid.setPointerCapture(e.pointerId); };
+  grid.onpointermove = e => { if (!dragging) return; const c = cellOf(document.elementFromPoint(e.clientX, e.clientY)); if (c) pick(start, c); };
+  grid.onpointerup = grid.onpointercancel = () => { if (!dragging) return; dragging = false; const b = desk.sel && desk.sel.b; render(); if (b && $(`c${p.i}-${b.d}-${b.h}`)) $(`c${p.i}-${b.d}-${b.h}`).focus({preventScroll: true}); };
+  grid.onclick = e => { const c = cellOf(e.target); if (c && (e.detail === 0 || e.pointerType !== "mouse")) { pick(c, c); render(); } };
+  grid.onkeydown = e => {
+    const c = cellOf(e.target), move = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[e.key];
+    if (!c || !move) return;
+    e.preventDefault();
+    const n = {d: Math.max(0, Math.min(6, c.d + move[0])), h: Math.max(from, Math.min(to - 1, c.h + move[1]))};
+    if (e.shiftKey) { pick(desk.sel && desk.sel.b.d === c.d && desk.sel.b.h === c.h ? desk.sel.a : c, n); render(); }
+    $(`c${p.i}-${n.d}-${n.h}`).focus();
+  };
+  const s0 = desk.sel, first0 = cells.find(({d, h}) => s0 ? d === s0.b.d && h === s0.b.h : at(d, h * 2 + 2) > now) || cells[0];
+  first0.n.tabIndex = 0;
+  paint();
+
+  const panel = el("div", "desk"), field = (text, x) => el("label", "", el("span", "soft", text), x);
+  const choose = (id, list, now, f) => { const x = el("select"); x.id = id + p.i; for (const [v, t] of list) { const o = el("option", "", t); o.value = v; x.append(o); } x.value = now; x.onchange = () => { f(x.value); render(); }; return x; };
+  if (desk.error) { const e = el("p", "no", desk.error); e.setAttribute("role", "alert"); panel.append(e); }
+  if (!s0) panel.append(el("h3", "", "Pick a time"), el("p", "soft", "Drag across the hours you want, over as many days as you like. Then say you're free" + (seat.lead ? ", or book people in." : ".")));
+  else {
+    const slots = []; for (let d = s0.d0; d <= s0.d1; d++) slots.push([at(d, s0.k0), at(d, s0.k1)]);
+    const each = []; for (const [a, b] of slots) for (let i = a; i < b; i++) each.push(i);
+    const halves = (lo, hi) => { const out = []; for (let k = lo; k <= hi; k++) out.push([k, k === 48 ? "24:00" : clock(at(s0.d0, k))]); return out; };
+    panel.append(el("h3", "", s0.d0 === s0.d1 ? day(slots[0][0]) : `${day(slots[0][0])} to ${day(slots[slots.length - 1][0])}`),
+      el("div", "pair", field("From", choose("hf", halves(0, 47), s0.k0, v => { s0.k0 = +v; s0.k1 = Math.max(s0.k1, s0.k0 + 1); })), field("To", choose("ht", halves(s0.k0 + 1, 48), s0.k1, v => { s0.k1 = +v; }))));
+    const past = slots[slots.length - 1][1] <= now;
+    if (me) panel.append(el("div", "pair", press("Lock in: I'm free", "yes", () => save(p, {type: "hours", free: true, slots}), "go", past), press("I'm not free", "nope", () => save(p, {type: "hours", free: false, slots}), "", past)));
+    const state = n => { const t = each.map(i => (taken.get(n) || new Map()).get(i)).find(Boolean), k = each.filter(i => open(n, i)).length; return t ? [`Booked: ${t.title}`, "bad"] : k === each.length ? ["Free", "ok"] : k ? ["Free for part of it", "back"] : [free.has(n) ? "Not free" : "Hasn't shared hours", ""]; };
+    if (!seat.lead) panel.append(el("ul", "who-free", ...team.map(n => { const [t, c] = state(n); return el("li", "", face(n, "s"), el("span", "", n), el("span", "is " + c, t)); })),
+      el("p", "soft", p.leads.length ? `${p.leads.map(who_is).join(" and ")} can book this time.` : "Nobody can book time yet. Choose a lead by running stage8 lead \"Their name\" in this project."));
+    else {
+      const on = n => desk.add.has(n) || !desk.skip.has(n) && state(n)[0] === "Free" && (!desk.only.size || desk.only.has(n));
+      const name = el("input"); name.type = "text"; name.id = "bn" + p.i; name.maxLength = 120; name.value = desk.title; name.placeholder = desk.kind === "work" ? "Fix the failing test" : "Release review"; name.oninput = () => { desk.title = name.value; };
+      const form = el("form", "", el("h3", "", "Book people in"),
+        el("div", "pair", field("Type", choose("bk", [["meeting", "Meeting"], ["work", "Work"]], desk.kind, v => { desk.kind = v; })), field("Name", name)),
+        field("For", choose("br", [["", "The whole project"], ...p.releases.map(r => [r.sha, r.change])], desk.run, v => { desk.run = v; if (!v) desk.stage = ""; })));
+      if (desk.run) form.append(field("Checkpoint", choose("bs", [["", "Any"], ...data.stages.map(x => [x, x])], desk.stage, v => { desk.stage = v; })));
+      form.append(el("ul", "who-free", ...team.map(n => { const [t, c] = state(n), x = el("input"); x.type = "checkbox"; x.id = "w" + encodeURIComponent(n) + p.i; x.checked = on(n); x.onchange = () => { (x.checked ? desk.add : desk.skip).add(n); (x.checked ? desk.skip : desk.add).delete(n); };
+        return el("li", "", el("label", "", x, face(n, "s"), el("span", "", n), el("span", "is " + c, t))); })));
+      const go = press(desk.kind === "work" ? "Lock in this work" : "Lock in this meeting", "lock", null, "go", past); go.type = "submit"; go.onclick = null;
+      form.append(go);
+      form.onsubmit = e => { e.preventDefault(); save(p, {type: "booking", kind: desk.kind, title: desk.title.trim(), with: team.filter(on), run: desk.run, stage: desk.stage, slots}, () => { desk.title = desk.run = desk.stage = ""; desk.sel = null; }); };
+      panel.append(form);
+    }
+  }
+  const mine = free.get(me) || new Set(), repeat = () => {
+    const slots = [];
+    for (let w = 1; w <= 4; w++) for (let d = 0; d < 7; d++) for (let k = 0, a = -1; k <= 48; k++) { const yes = k < 48 && mine.has(at(d, k)); if (yes && a < 0) a = k; if (!yes && a >= 0) { slots.push([at(d, a, desk.week + w), at(d, k, desk.week + w)]); a = -1; } }
+    save(p, {type: "hours", free: true, slots}); };
+  let has = false; for (let i = at(0, 0); i < at(7, 0); i++) if (mine.has(i)) { has = true; break; }
+  const key = el("p", "calkey soft", el("i", "k1"), "Fewer free", el("i", "k2"), "Everyone free", el("i", "k3"), "Booked", el("i", "k4"), "Your hours");
+  const under = el("div", "calbar", key, el("span", "turn", has ? press("Repeat my week for 4 weeks", "rep", repeat, "", desk.week > 7) : "", press(desk.all ? "Show working hours" : "Show all 24 hours", "all", () => { desk.all = !desk.all; render(); })));
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return el("div", "hours", bar, chips, el("div", "calsplit", el("div", "", grid, under), panel),
+    missing.length ? el("p", "note", `Not shared yet: ${missing.join(", ")}.`) : "",
+    el("h3", "", "Locked in"), bookings.length ? el("ul", "person", ...bookings.map(b => bookingRow(p, b))) : el("p", "note", "Nothing is booked yet."),
+    el("p", "note", `Times are in your time zone, ${zone}. ${p.remote ? "Everyone who can open this repository can see these hours." : "These hours are only on this computer. To share them with the team, run stage8 sync --always in this project."}`));
+}
+
 function peoplePage(main, people) {
   const list = el("ul", "person");
   for (const [n, ps] of people) {
@@ -2070,6 +2403,7 @@ function profile(main, n, ps) {
     el("h3", "", "Responsibilities and access"),
     el("div", "wide", el("table", "", el("thead", "", el("tr", "", ...["Project", "Looks after", "GitHub access", "Trusted to sign releases"].map(h => el("th", "", h)))), rows)),
     el("p", "note", "stage8 shows access but doesn't control it. Change it in GitHub, or in the project's .stage8/signers file."),
+    ...upcoming(n),
     el("h3", "", "Recent work"), did.length ? list : el("p", "note", "No commits, reviews or runs recorded yet.")));
 }
 function role(who, x) {
@@ -2109,7 +2443,8 @@ function draw(data) {
 }
 
 function render() {
-  const data = latest, main = $("main"), focus = document.activeElement && document.activeElement.id;
+  if (dragging) return;  // redrawing would drop the drag; letting go draws anyway
+  const data = latest, main = $("main"), was = document.activeElement, focus = was && was.id, caret = was && was.type === "text" ? was.selectionStart : null;
   const q = $("q").value.trim().toLowerCase(), g = $("g").value, who = $("who").value.slice(2), tier = $("tier").value;
   const state = p => { const n = p.releases[0]; return {live: p.releases.some(r => r.sha === p.live), on: p.online.ok === true, off: p.online.ok === false, bad: !!p.error || !!n && ["bad", "back"].includes(n.tone), idle: !!n && n.tone === "idle"}; };
   const at = page(), one = at.startsWith("person/");
@@ -2174,7 +2509,7 @@ function render() {
     if (p.error) { box.append(el("p", "note", p.error)); continue; }
     const n = progress(p), view = q || !views.has(p.i) ? "releases" : views.get(p.i), bar = el("div", "views"), body = el("div");
     bar.setAttribute("role", "tablist"); body.setAttribute("role", "tabpanel"); body.id = "v" + p.i;
-    for (const [v, t] of [["releases", "Runs"], ["brief", "Brief" + (n.all ? ` ${n.done}/${n.all}` : "")], ["team", "Team and tools"]]) {
+    for (const [v, t] of [["releases", "Runs"], ["brief", "Brief" + (n.all ? ` ${n.done}/${n.all}` : "")], ["team", "Team and tools"], ...(p.calendar ? [["hours", "Availability"]] : [])]) {
       const b = el("button", "", t);
       b.type = "button"; b.id = v + p.i; b.setAttribute("role", "tab"); b.setAttribute("aria-selected", v === view); b.setAttribute("aria-controls", body.id);
       b.onclick = () => { views.set(p.i, v); if ($("q").value && v !== "releases") $("q").value = ""; render(); };
@@ -2182,6 +2517,7 @@ function render() {
     }
     box.append(bar, body);
     if (view === "brief") { body.append(brief(p)); continue; }
+    if (view === "hours" && p.calendar) { body.append(availability(p, data)); continue; }
     if (view === "team") { body.append(climb(p), Object.keys(p.tooling).length ? team(p, data.stages) : el("p", "note", "The settings file needs fixing before this can be shown.")); continue; }
     body.append(el("div", "grid names", el("span", "", rows.length < p.releases.length ? `${rows.length} of ${plural(p.releases.length, "commit")} match` : "Commits, newest first"),
       el("span", "stations", ...data.stages.map(s => {
@@ -2237,7 +2573,7 @@ function render() {
   }));
   $("sum").textContent = [on ? `Showing ${shown.length} of ${plural(total, "project")}` : plural(total, "project"),
     gs ? `in ${plural(gs, "group")}` : ""].filter(Boolean).join(" ") + (shown.length ? bad ? `, ${bad} where the newest commit failed` : ", no failures in the newest commits" : "");
-  if (focus && $(focus)) $(focus).focus();
+  if (focus && $(focus)) { $(focus).focus({preventScroll: true}); if (caret !== null) $(focus).setSelectionRange(caret, caret); }
 }
 let st = "";
 const shut = new Set();
@@ -2548,6 +2884,9 @@ def project_view(path, logs, limit=25):
                 "site": "" if validate(cfg)[0] else site_of(cfg, {
                     k: v for e in replay(read_ledger(live)).values()
                     for k, v in e.get("outputs", {}).items()} if live else {}),
+                "leads": [] if validate(cfg)[0] else leads_of(cfg),
+                # Hours are personal, so a snapshot made to be passed around leaves them out.
+                "calendar": read_calendar() if logs else None, "ids": git_ids() if logs else [],
                 "signers": trusted_names(), "remote": str(cfg.get("sync") or ""),
                 "repo": commits[len("https://github.com/"):-len("/commit/")]
                 if commits.startswith("https://github.com/") else "",
@@ -2630,7 +2969,7 @@ class Board:
     def __init__(self, projects, logs):
         self.projects, self.logs = projects, logs
         self.cache, self.lock = {}, threading.Lock()
-        self.me = [git("config", k, check=False).stdout.strip() for k in ("user.email", "user.name")]
+        self.me = git_ids()
         self.access, self.synced, self.sites = {}, {}, {}
         self.loaded = threading.Event()  # set once every project has been read
         self.folder = short(projects[0] if len(projects) == 1 else Path(START).resolve())
@@ -2685,9 +3024,35 @@ class Board:
         os.chdir(path)
         run = current_run()
         config = Path(CONFIG)
-        return (git("rev-parse", "HEAD", f"refs/notes/{NOTES}", check=False).stdout,
-                config.stat().st_mtime_ns if config.exists() else 0, read_brief(),
+        return (git("rev-parse", "HEAD", check=False).stdout,
+                git("for-each-ref", "--format=%(objectname)",
+                    *(refs_of(n)[0] for n in (NOTES, CALENDAR)), check=False).stdout,
+                config.stat().st_mtime_ns if config.exists() else 0, read_brief(), git_ids(),
                 run and (run["sha"], run["stage"]))
+
+    def write(self, i, ask):
+        """Add one thing to a project's calendar, then share it if the project shares its records."""
+        path = self.projects[i]
+        with self.lock:
+            os.chdir(path)
+            cfg = valid_config()
+            write_calendar(cfg, git_ids(), ask)
+        if cfg.get("sync"):
+            threading.Thread(target=self.share, args=(path, str(cfg["sync"])), name="share",
+                             daemon=True).start()
+
+    def share(self, path, remote):
+        was = self.synced.get(path, {})
+        try:
+            push_records(remote, path, [CALENDAR])
+            self.synced[path] = {**was, "problem": "", "unsent": unsent(path)}
+        except (Stage8Error, OSError) as e:
+            self.synced[path] = {**was, "problem": str(e), "unsent": True}
+
+    def seat(self, view):
+        """Who is looking at this project, and whether they may book time on it."""
+        name, names = person_of(view.pop("ids", []), view.get("people") or {})
+        return {"name": name, "lead": bool(names & {n.lower() for n in view.get("leads") or []})}
 
     def data(self):
         with self.lock:  # one at a time: reading a project changes the working directory
@@ -2704,7 +3069,7 @@ class Board:
                                   "error": f"cannot read this folder: {e.strerror}"})
             self.loaded.set()
             views = [{**v, "where": short(Path(v["path"])) if self.logs else "", "access": self.access.get(v.get("repo"), {}),
-                      "sync": self.synced.get(Path(v["path"]), {}),
+                      "sync": self.synced.get(Path(v["path"]), {}), "seat": self.seat(dict(v)) if self.logs else {}, "ids": [],
                       "online": self.sites.get(v.get("site")) or {}} for v in views]
             return {"projects": views, "stages": STAGES, "tool": __version__, "me": self.me if self.logs else [],
                     "folder": self.folder if self.logs else ""}
@@ -2716,14 +3081,42 @@ def page_with(data):
 
 
 def serve(board, port):
+    token = secrets.token_urlsafe(24)  # only our own page can read this, so only it can write
+
     class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            host, size = self.headers.get("Host") or "", self.headers.get("Content-Length") or ""
+            if (host.rsplit(":", 1)[0] not in ("localhost", "127.0.0.1") or self.path != "/calendar"
+                    or self.headers.get("Origin") != f"http://{host}"
+                    or not secrets.compare_digest((self.headers.get("X-Stage8") or "").encode(), token.encode())
+                    or not re.fullmatch(r"[0-9]{1,5}", size)):
+                return self.send_error(403)
+            try:
+                ask = json.loads(self.rfile.read(int(size)))
+                if not isinstance(ask, dict) or type(ask.get("project")) is not int \
+                        or not 0 <= ask["project"] < len(board.projects):
+                    raise Stage8Error("that project isn't on this dashboard")
+                board.write(ask["project"], ask)
+                code, said = 200, {}
+            except Stage8Error as e:
+                code, said = 400, {"error": str(e)}
+            except (ValueError, OSError):
+                code, said = 400, {"error": "that couldn't be saved"}
+            body = json.dumps(said).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            with contextlib.suppress(ConnectionError):
+                self.wfile.write(body)
+
         def do_GET(self):
             # Refuse other host names, so a website can't reach this through DNS tricks.
             name = (self.headers.get("Host") or "").rsplit(":", 1)[0]
             if name not in ("localhost", "127.0.0.1"):
                 return self.send_error(403)
             if self.path == "/":
-                body, kind = page_with({**board.data(), "updates": True}), "text/html"
+                body, kind = page_with({**board.data(), "updates": True, "token": token}), "text/html"
             elif self.path == "/data.json":
                 body, kind = json.dumps(board.data()), "application/json"
             else:
@@ -2877,6 +3270,16 @@ def cmd_person(a):
         set_block(cfg, "roles", roles)
         print(f"{a.name} is {a.role}")
     print(f"commit {CONFIG}")
+    return 0
+
+
+def cmd_lead(a):
+    """Say who can book people's time on this project."""
+    cfg = valid_config()
+    if not names_in(a.name):
+        raise Stage8Error("the lead must be a name")
+    set_top_level(cfg, "lead", a.name[0] if len(a.name) == 1 else a.name)
+    print(f"{', '.join(a.name)} can now book meetings and work: commit {CONFIG}")
     return 0
 
 
@@ -3105,6 +3508,9 @@ def main(argv=None):
     c.add_argument("also", nargs="*", help="their emails and GitHub username")
     c.add_argument("--role", help="what they do, like \"Product manager\"")
     c.set_defaults(fn=cmd_person)
+    c = sub.add_parser("lead", help="say who can book people's time on the dashboard")
+    c.add_argument("name", nargs="+", help="a person, or several")
+    c.set_defaults(fn=cmd_lead)
     c = sub.add_parser("brief", help="write down what the project is for and what it must do")
     c.set_defaults(fn=cmd_brief)
     c = sub.add_parser("site", help="set the live address, so the dashboard can say if it is online")

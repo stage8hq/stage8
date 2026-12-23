@@ -121,7 +121,22 @@ with namespace `stage8`. Trusted keys are listed in OpenSSH `allowed_signers` fo
 `hash`, or an unknown `v`. If any entry is tier 3, it MUST also reject missing or untrusted
 signatures.
 
-## 6. Security limits
+## 6. The calendar (optional)
+
+A tool MAY share people's free hours and bookings. They live apart from the record, in one git note
+under `refs/notes/stage8-calendar` on the blob whose content is `stage8 calendar` and a newline. A
+verifier MUST ignore them. Each line is a JSON object with `v` (1), a unique `id`, `at`, `by` and `type`.
+`times` is a list of `[start, end]` pairs in UTC, on the half hour, like `2027-01-04T09:30Z`.
+
+| `type` | Also has |
+|---|---|
+| `hours` | `times`, and `free`: true or false. Applied in order of `at` |
+| `booking` | `times`, `kind` (`meeting` or `work`), `title`, `with` (names), `run` (a commit SHA or empty), `stage` (or empty) |
+| `cancel` | `booking`: the `id` it removes |
+
+Tools MUST skip lines they don't understand.
+
+## 7. Security limits
 
 - A holder of a trusted key can sign anything. Give the key only to the machine that ships.
 - Someone who can push notes can delete a record, or its most recent entries, without leaving a
@@ -129,7 +144,7 @@ signatures.
 - `.stage8/signers` is protected only by review of the repository. An auditor SHOULD verify against
   their own copy (`--signers`).
 
-## 7. Changing this document
+## 8. Changing this document
 
 Fixes that don't alter meaning keep the version. A change to the stages, the table in section 2 or
 the record format needs a new version number, and tools MUST reject versions they don't know.

@@ -1,9 +1,11 @@
 # stage8
 
-**Know exactly what shipped, why, and whether it passed its checks. One command, any stack.**
+## Ship properly from day one
 
-stage8 takes every change through the same eight stages, records the result against that exact
-commit, and puts the old version back if a release goes wrong.
+**For small teams that plan to grow up. Never start again when enterprise customers arrive.**
+
+Keep the tools you have. stage8 takes every change through the same eight checkpoints, keeps the record
+in your own repository, and can put the old version back if a release goes wrong.
 
     plan → code → build → test → release → deploy → operate → monitor
 
@@ -13,8 +15,8 @@ commit, and puts the old version back if a release goes wrong.
 
 - **Start in minutes.** `stage8 init` sets up a new project that runs straight away.
 - **Keep your tools.** Every step is a command you choose, so there is nothing to migrate.
-- **Grow without starting again.** Move from tier 1 to tier 3 by adding checks. The stages, and your
-  history, stay the same.
+- **Grow without starting again.** Begin with 6 checks and add more as you need them, up to the 27 of
+  tier 3. The stages, and your history, stay the same.
 - **See it all.** `stage8 dashboard` shows what is live, what failed, who owns what, and links to the
   original tools.
 - **Own the record.** It lives in your git repository, not in someone else's service.
@@ -142,7 +144,7 @@ stage8 verify --signed
 ```
 
 Signatures can't reveal that a record, or its latest entries, was deleted. Restrict who can push
-`refs/notes/stage8`. SPEC.md section 6 lists the other limits.
+`refs/notes/stage8`. SPEC.md section 7 lists the other limits.
 
 The `review` built-in trusts a `Reviewed-by:` line in the commit message, which anyone can type.
 For real enforcement, replace it with a command that asks your code host. The line has
@@ -166,6 +168,26 @@ online. The check is made from your computer, and only while the dashboard is op
 
 `stage8 dashboard -o board.html` writes a snapshot to share. Snapshots leave out logs and folder
 names, but include people's names, email addresses and commit messages.
+
+### Availability
+
+```sh
+stage8 lead "Amira"               # who can book people's time; commit stage8.yaml afterwards
+stage8 sync --always              # share hours, bookings and records with the team
+```
+
+Each project has an Availability tab, a heatmap of the week. The darker the hour, the more people are
+free. Everyone drags across their own hours and locks them in. The lead picks a time, sees who is free,
+and locks in a meeting or a piece of work, for the whole project or for one run and checkpoint. Without
+a `lead`, whoever looks after the plan stage can book. A booking also shows on the run and on each
+person's profile, and can be added to any calendar app as an `.ics` file.
+
+- Nobody is notified. People see a booking when they open the dashboard.
+- Hours are stored in the repository, in `refs/notes/stage8-calendar`, and old ones stay in its history.
+  Anyone who can read the repository can read them, so think twice in a public one.
+- The dashboard only lets people change their own hours, and only the lead book. Someone who can push
+  to the repository could still write to it by hand. Hours and bookings are for planning, not evidence.
+- Snapshots leave hours and bookings out.
 
 ## Tools and owners
 
@@ -278,6 +300,8 @@ compatible tool. It is a draft, and will change with what early users find.
     python3 -m unittest discover tests
 
 ## Changes
+
+**0.15.0** adds the Availability tab: who is free, and meetings or work booked by the lead.
 
 **0.14.0** names the checkpoint, and opens one at a time on the dashboard.
 

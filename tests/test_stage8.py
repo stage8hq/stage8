@@ -2,12 +2,15 @@
 import http.server
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import yaml
@@ -446,7 +449,9 @@ class Ledger(Base):
         self.assertIn("sequence is broken", self.s8("verify", "--through", "plan", code=1))
 
 
-class Sharing(Base):
+class Shared(Base):
+    """One project, one remote and a teammate's copy."""
+
     def setUp(self):
         super().setUp()
         self.remote = self.tmp / "remote.git"
@@ -470,6 +475,8 @@ class Sharing(Base):
         self.git("commit", "-qm", name, cwd=cwd)
         return self.git("rev-parse", "HEAD", cwd=cwd)
 
+
+class Sharing(Shared):
     def test_a_run_is_shared_and_picked_up(self):
         self.assertIn("Records shared", self.s8("run"))
         # The teammate's run fetches first, so it finds the work already done.
@@ -1021,6 +1028,131 @@ class Dashboard(Base):
             urllib.request.urlopen(urllib.request.Request(url, headers={"Host": "evil.example"}))
         self.assertEqual(e.exception.code, 403)
         e.exception.close()
+
+
+class Calendar(Shared):
+    """Hours and bookings: who may write what, and that they reach the other computer."""
+
+    def soon(self, hours=24):
+        return int(time.time()) // 1800 + hours * 2
+
+    def as_(self, who, where=None):
+        self.git("config", "user.name", who, cwd=where)
+        self.git("config", "user.email", f"{who.lower()}@example.com", cwd=where)
+
+    def board(self, where=None):
+        board = stage8.Board([where or self.repo], logs=True)
+        write = board.write
+
+        def settled(*a):  # sharing happens in the background: let it finish
+            write(*a)
+            for t in threading.enumerate():
+                if t.name == "share":
+                    t.join()
+        board.write = settled
+        return board
+
+    def test_only_the_lead_books_and_people_set_only_their_own_hours(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        self.s8("lead", "Amira")
+        a = self.soon()
+        self.as_("Sam")
+        b = self.board()
+        b.write(0, {"type": "hours", "free": True, "slots": [[a, a + 6]], "by": "Amira"})
+        b.write(0, {"type": "hours", "free": False, "slots": [[a + 2, a + 4]]})
+        view = b.data()["projects"][0]
+        self.assertEqual(view["calendar"]["hours"], {"Sam": [[a, a + 2], [a + 4, a + 6]]})
+        self.assertEqual(view["seat"], {"name": "Sam", "lead": False})
+        ask = {"type": "booking", "kind": "meeting", "title": "Release review", "with": ["Sam"],
+               "run": self.git("rev-parse", "HEAD"), "stage": "release", "slots": [[a, a + 2]]}
+        with self.assertRaisesRegex(stage8.Stage8Error, "only the project's lead"):
+            b.write(0, ask)
+        self.as_("Amira")
+        b = self.board()
+        b.write(0, ask)
+        made = b.data()["projects"][0]["calendar"]["bookings"]
+        self.assertEqual([(m["title"], m["by"], m["stage"]) for m in made],
+                         [("Release review", "Amira", "release")])
+        for bad in ({"title": ""}, {"with": []}, {"run": "0" * 40}, {"stage": "lunch"}, {"kind": "party"},
+                    {"slots": []}, {"slots": [[a, a]]}, {"slots": [[a, a + 49]]}, {"slots": [["a", 2]]},
+                    {"slots": [[a + 9999, a + 10000]]}, {"slots": [[a - 100, a - 90]]}, {"type": "other"}):
+            with self.assertRaises(stage8.Stage8Error, msg=bad):
+                b.write(0, {**ask, **bad})
+        self.as_("Sam")
+        with self.assertRaisesRegex(stage8.Stage8Error, "can cancel"):
+            self.board().write(0, {"type": "cancel", "booking": made[0]["id"]})
+        self.as_("Amira")
+        b = self.board()
+        b.write(0, {"type": "cancel", "booking": made[0]["id"]})
+        self.assertEqual(b.data()["projects"][0]["calendar"]["bookings"], [])
+
+    def test_hours_from_two_computers_meet_and_stay_out_of_snapshots(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        a = self.soon()
+        self.as_("Amira")
+        self.as_("Sam", self.mate)
+        self.board().write(0, {"type": "hours", "free": True, "slots": [[a, a + 2]]})
+        self.board(self.mate).write(0, {"type": "hours", "free": True, "slots": [[a + 1, a + 3]]})
+        self.s8("sync")
+        self.s8("sync", cwd=self.mate)
+        self.s8("sync")
+        want = {"Amira": [[a, a + 2]], "Sam": [[a + 1, a + 3]]}
+        for where in (self.repo, self.mate):
+            self.assertEqual(self.board(where).data()["projects"][0]["calendar"]["hours"], want)
+        self.assertFalse(stage8.unsent(self.repo))
+        snap = stage8.Board([self.repo], logs=False).data()["projects"][0]
+        self.assertIsNone(snap["calendar"])
+        self.assertEqual((snap["ids"], snap["seat"]), ([], {}))
+
+    def test_the_calendar_ignores_lines_it_cannot_read(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.repo)
+        good = {"v": 1, "id": "a", "at": "2027-01-01T00:00:00+00:00", "by": "Sam", "type": "hours",
+                "free": True, "times": [["2027-01-04T09:00Z", "2027-01-04T10:00Z"]]}
+        self.assertTrue(stage8.read_event(json.dumps(good)))
+        for bad in ("nonsense", "[]", "null", json.dumps({**good, "v": 2}), json.dumps({**good, "by": 3}),
+                    json.dumps({**good, "times": [["2027-01-04T09:15Z", "2027-01-04T10:00Z"]]}),
+                    json.dumps({**good, "times": [["2027-13-04T09:00Z", "2027-01-04T10:00Z"]]}),
+                    json.dumps({**good, "times": 5}), json.dumps({**good, "free": "yes"})):
+            self.assertIsNone(stage8.read_event(bad), bad)
+
+    def test_only_the_dashboards_own_page_can_write(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        self.s8("lead", "Dev")
+        p = subprocess.Popen([sys.executable, str(TOOL), "dashboard", "--port", "8931"], cwd=self.repo,
+                             env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.terminate)
+        base = next(l for l in p.stdout if l.startswith("Dashboard:")).split()[1]
+        with urllib.request.urlopen(base) as r:
+            page = r.read().decode()
+        token = re.search(r'"token": "([^"]+)"', page)[1]
+        a = self.soon()
+        body = {"project": 0, "type": "hours", "free": True, "slots": [[a, a + 2]]}
+
+        def post(headers, data=body):
+            q = urllib.request.Request(base + "/calendar", json.dumps(data).encode(), headers)
+            try:
+                with urllib.request.urlopen(q) as r:
+                    return r.status
+            except urllib.error.HTTPError as e:
+                with e:
+                    return e.code
+        good = {"X-Stage8": token, "Origin": base}
+        self.assertEqual(post({}), 403)
+        self.assertEqual(post({"Origin": base}), 403)
+        self.assertEqual(post({**good, "X-Stage8": "wrong"}), 403)
+        self.assertEqual(post({**good, "Origin": "http://evil.example"}), 403)
+        self.assertEqual(post({**good, "Host": "evil.example", "Origin": "http://evil.example"}), 403)
+        self.assertEqual(post(good, {**body, "project": 7}), 400)
+        self.assertEqual(post(good, {**body, "project": -1}), 400)
+        self.assertEqual(post(good, [1]), 400)
+        self.assertEqual(post(good), 200)
+        with urllib.request.urlopen(base + "/data.json") as r:
+            text = r.read().decode()
+        self.assertNotIn(token, text)
+        self.assertEqual(json.loads(text)["projects"][0]["calendar"]["hours"], {"Dev": [[a, a + 2]]})
 
 
 class Spec(Base):
