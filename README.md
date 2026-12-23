@@ -301,6 +301,8 @@ compatible tool. It is a draft, and will change with what early users find.
 
 ## Changes
 
+**0.15.1** fixes a test that stopped 0.15.0 from being published. Nothing else changed.
+
 **0.15.0** adds the Availability tab: who is free, and meetings or work booked by the lead.
 
 **0.14.0** names the checkpoint, and opens one at a time on the dashboard.

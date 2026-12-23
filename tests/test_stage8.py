@@ -45,7 +45,8 @@ class Base(unittest.TestCase):
         self.repo.mkdir()
         self.live = self.tmp / "live"
         self.env = {k: v for k, v in os.environ.items()
-                    if not k.startswith(("GIT_", "GITHUB_", "S8_"))}
+                    if not k.startswith(("GIT_", "GITHUB_", "S8_", "GITLAB_", "BITBUCKET_", "CIRCLE"))
+                    and k not in ("CI", "JENKINS_URL")}  # tests start on "somebody's own computer"
         self.env |= {"LIVE": str(self.live), "HOME": str(self.tmp), "PYTHONDONTWRITEBYTECODE": "1"}
         self.key = self.tmp / "key"
         self.keygen(self.key)

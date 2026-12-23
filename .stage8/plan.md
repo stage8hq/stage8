@@ -1,10 +1,10 @@
 ---
-intent: Show who is free, let the lead book time, and say who stage8 is for
-anchor: be9fec82983af56c6fbb3de53c0c664d1c33b064
+intent: Fix the test that stopped 0.15.0 from being published
+anchor: 8159825457d7c22873afb0172ba3bbe01cc2ff08
 created: '2026-12-23'
 ---
 
-# Show who is free, let the lead book time, and say who stage8 is for
+# Fix the test that stopped 0.15.0 from being published
 
 ## Done when
 
